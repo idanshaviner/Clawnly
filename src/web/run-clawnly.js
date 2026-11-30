@@ -58,6 +58,24 @@
   function dayLabel(iso) { var d = dateOf(iso); return WEEKDAY[weekday(iso)] + " " + d.getDate() + " " + MONTH[d.getMonth()]; }
   function listOr(v) { if (Array.isArray(v)) return v; return []; }
   function has(list, item) { return list.indexOf(item) !== -1; }
+  // a pair code never puts in one group (matchmaker.kept_apart, Examples #12 and #87): one said they
+  // wouldn't meet the other again, or a work tie. Either side listing the other is enough; the reason stays private
+  function apartIds(p) {
+    var out = [], list = Array.isArray(p.keep_apart) ? p.keep_apart : [];
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (e && typeof e === "object") e = e.id;
+      if (typeof e === "string") out.push(e);
+    }
+    return out;
+  }
+  function keptApart(a, b) { return has(apartIds(a), b.id) || has(apartIds(b), a.id); }
+  function apartFrom(id, ids) {
+    for (var i = 0; i < ids.length; i++) {
+      if (ids[i] !== id && PEOPLE[ids[i]] && keptApart(PEOPLE[id], PEOPLE[ids[i]])) return ids[i];
+    }
+    return null;
+  }
   function selectedIf(flag) { if (flag) return " selected"; return ""; }
 
   // ---- the break room: common ground, found in code (same rules as src/demand.py) ----
@@ -260,7 +278,10 @@
     // a night-shift worker's free daytime is often their sleep (matchmaker._person_line, Nov 27 Example #85)
     var sleeps = "";
     if (sleepHours(p)) sleeps = "; sleeps " + p.sleeps + " (works nights)";
-    return "  " + id + " " + p.name + ", " + p.age + ", " + p.archetype + kids + ", " + p.area + ": " + likes.join(", ") + avoid + sleeps;
+    // who they're never grouped with, by id only: the reason is private (matchmaker._person_line, Examples #12, #87)
+    var apart = "";
+    if (apartIds(p).length > 0) apart = "; never in a group with " + apartIds(p).join(", ");
+    return "  " + id + " " + p.name + ", " + p.age + ", " + p.archetype + kids + ", " + p.area + ": " + likes.join(", ") + avoid + sleeps + apart;
   }
   // the team's skill file (src/matchmaker_skill.md), handed over by the page so it matches the server
   function skillLines() {
@@ -620,6 +641,8 @@
         var id = String(ids[j]);
         if (!inSlot(slot, id)) { rejected.push(nameOf(id) + " isn't in the " + ACTS[slot.activity].name + " break room"); continue; }
         if (taken[id]) { rejected.push(nameOf(id) + " was already in another group"); continue; }
+        var clash = apartFrom(id, members);
+        if (clash) { rejected.push(nameOf(id) + " isn't grouped with " + nameOf(clash) + " (kept apart, for a reason that stays private)"); continue; }
         if (keenness(PEOPLE[id], ACTS[slot.activity]) < STRONG) { mild.push(id); rejected.push(nameOf(id) + " is only up for " + ACTS[slot.activity].name + ": an alternate, not a member"); continue; }
         members.push(id);
       }
@@ -632,7 +655,7 @@
       var alternates = [], alts = listOr(r.alternates).concat(mild).concat(extra);
       for (var k = 0; k < alts.length && alternates.length < 2; k++) {
         var aid = String(alts[k]);
-        if (inSlot(slot, aid) && !taken[aid] && !has(members, aid) && !has(alternates, aid)) alternates.push(aid);
+        if (inSlot(slot, aid) && !taken[aid] && !has(members, aid) && !has(alternates, aid) && !apartFrom(aid, members)) alternates.push(aid);
       }
       var g = { id: "g" + (groups.length + 1), activity: slot.activity, part: slot.part, time: String(r.time || PART_HOURS[slot.part]),
                 why: String(r.why || ""), members: [], alternates: alternates, thread: [], status: "negotiating", magic: null };
@@ -721,6 +744,7 @@
         if (asked[pid] || has(grp.alternates, pid)) continue;
         if (keenness(PEOPLE[pid], a) < STRONG) continue;
         if (conflicts(PEOPLE[pid], a, grp.part, grp.time, state.run.day).length > 0) continue;
+        if (apartFrom(pid, grp.members.map(function (x) { return x.id; }))) continue;
         grp.pool.push(pid);
       }
     }
@@ -781,6 +805,12 @@
         if (mem && mem.state === "yes" && !moved) { log("code", "check", "Skipped asking " + nameOf(pid) + " again: they already said yes to " + grp.id + " at this time, and everyone gets a confirmation after the lock.", grp.id); continue; }
         // one person is only ever asked for one group in a round
         if (claimed[pid] && claimed[pid] !== grp.id) { log("code", "check", "Rejected: " + nameOf(pid) + " is already being asked for " + claimed[pid] + "."); continue; }
+        // a pair kept apart never shares a group, counting whoever is being asked with them (Examples #12, #87)
+        var near = [];
+        for (var n0 = 0; n0 < grp.members.length; n0++) { if (grp.members[n0].state !== "no") near.push(grp.members[n0].id); }
+        for (var c0 in claimed) { if (claimed[c0] === grp.id) near.push(c0); }
+        var clash2 = apartFrom(pid, near);
+        if (clash2) { log("code", "check", "Rejected: " + nameOf(pid) + " isn't grouped with " + nameOf(clash2) + " (kept apart, for a reason that stays private).", grp.id); continue; }
         claimed[pid] = grp.id;
         jobs.push([grp, pid, String(asks[a2].message || ""), round]);
       }

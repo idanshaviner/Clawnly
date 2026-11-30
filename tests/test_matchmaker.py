@@ -1249,3 +1249,115 @@ def test_the_browser_copy_asks_about_sleep_the_same_way():
         i += 1
     assert "out = out.concat(sleepQuestions(p, a, time));" in js
     assert 'lines.push("Works nights and usually sleeps "' in js
+
+
+# Nov 30: a pair kept apart never shares a group. "Wouldn't meet again" (Nov 10 Example #12, kept)
+# was only judgment in the skill file; now code holds it, and a work tie like a boss and the person
+# who reports to them (Nov 27 Example #87) uses the same list. It is about the pair: each person can
+# still be placed with everyone else, and the reason never leaves their agent.
+class _LogOnly:
+    def __init__(self):
+        self.lines = []
+
+    def log(self, actor, kind, text, group_id=None):
+        self.lines.append(text)
+
+
+def _keen_room(index, size):
+    rooms = rooms_for(list(index.values()))
+    for r in rooms:
+        strong, _ = matchmaker.split_room(r, index)
+        if len(strong) >= size:
+            return rooms, r, [c["id"] for c in strong]
+    raise AssertionError("no room with enough keen people")
+
+
+def test_kept_apart_reads_either_side_bare_ids_or_with_a_private_why_and_ignores_junk():
+    a = {"id": "a", "keep_apart": [{"id": "b", "why": "wouldn't meet again"}]}
+    b = {"id": "b"}
+    c = {"id": "c", "keep_apart": ["a"]}
+    assert matchmaker.kept_apart(a, b) and matchmaker.kept_apart(b, a)
+    assert matchmaker.kept_apart(a, c) and matchmaker.kept_apart(c, a)
+    assert not matchmaker.kept_apart(b, c)
+    assert not matchmaker.kept_apart({"id": "x", "keep_apart": "b"}, b)
+    assert not matchmaker.kept_apart({"id": "x", "keep_apart": [None, 3, {"why": "boss"}]}, b)
+    people = {"a": a, "b": b, "c": c}
+    assert matchmaker.apart_from(people, "b", ["c", "a"]) == "a"
+    assert matchmaker.apart_from(people, "b", ["c", "zz"]) is None
+
+
+def test_code_never_seats_a_kept_apart_pair_and_both_stay_in_play():
+    index = {p["id"]: p for p in town()}
+    rooms, room, keen = _keen_room(index, 5)
+    boss, report = keen[0], keen[1]
+    index[report] = dict(index[report], keep_apart=[{"id": boss, "why": "my manager at work"}])
+    raw = {"groups": [{"activity": room["activity"], "part": room["part"], "members": [boss, report, keen[2]],
+                       "alternates": [report, keen[3]]}]}
+    groups, rejected = matchmaker.check_plan(raw, rooms, 10, index)
+    assert [m["id"] for m in groups[0]["members"]] == [boss, keen[2]]
+    # not an alternate for that group either, and the private why never shows
+    assert groups[0]["alternates"] == [keen[3]]
+    said = [r for r in rejected if "kept apart" in r]
+    assert len(said) == 1 and index[report]["name"] in said[0] and index[boss]["name"] in said[0]
+    assert "manager" not in " ".join(rejected)
+    # the report is still free for a different group in the same plan
+    raw["groups"].append({"activity": room["activity"], "part": room["part"], "members": [report, keen[3], keen[4]]})
+    groups, _ = matchmaker.check_plan(raw, rooms, 10, index)
+    assert len(groups) == 2 and report in [m["id"] for m in groups[1]["members"]]
+    # the hub sees who, by id, never why
+    line = matchmaker._person_line(index[report])
+    assert "never in a group with " + boss in line and "manager" not in line
+
+
+def test_the_free_list_and_later_asks_skip_a_kept_apart_pair():
+    index = {p["id"]: p for p in town()}
+    rooms, room, keen = _keen_room(index, 6)
+    group = {"id": "g1", "activity": room["activity"], "part": room["part"], "time": matchmaker.PART_HOURS[room["part"]],
+             "status": "negotiating", "alternates": [], "thread": [], "pool": [],
+             "members": [{"id": keen[0], "state": "yes", "counter": ""}, {"id": keen[1], "state": "no", "counter": ""}]}
+    matchmaker._fill_pools([group], rooms, index, DAY)
+    candidate = group["pool"][0]
+    index[candidate] = dict(index[candidate], keep_apart=[keen[0]])
+    matchmaker._fill_pools([group], rooms, index, DAY)
+    assert candidate not in group["pool"]
+    # the hub can't ask them anyway, even off the old free list
+    group["pool"] = [candidate] + group["pool"]
+    run = _LogOnly()
+    jobs = matchmaker._resolve_jobs(run, {"groups": [{"id": "g1", "ask": [{"id": candidate, "message": "hi"}]}]},
+                                    [group], index)
+    assert jobs == [] and any("kept apart" in line for line in run.lines)
+    # two people kept apart from each other can't both be asked for one group in the same round
+    other = group["pool"][1]
+    index[other] = dict(index[other], keep_apart=[group["pool"][2]])
+    jobs = matchmaker._resolve_jobs(_LogOnly(), {"groups": [{"id": "g1", "ask": [{"id": other, "message": "hi"},
+                                                                                  {"id": group["pool"][2], "message": "hi"}]}]},
+                                    [group], index)
+    assert [j[1] for j in jobs] == [other]
+
+
+def test_the_browser_copy_keeps_the_same_pairs_apart():
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    js = open("src/web/run-clawnly.js").read()
+    parts = []
+    for name in ["function has(", "function keptApart", "function apartIds", "function apartFrom"]:
+        start = js.index("  " + name)
+        if js[start:].split("\n", 1)[0].rstrip().endswith("}"):
+            end = js.index("\n", start) + 1
+        else:
+            end = js.index("\n  }\n", start) + 5
+        parts.append(js[start:end])
+    people = {"a": {"id": "a", "keep_apart": [{"id": "b", "why": "x"}]}, "b": {"id": "b"},
+              "c": {"id": "c", "keep_apart": ["a"]}, "d": {"id": "d", "keep_apart": "a"}}
+    cases = [["b", ["c", "a"]], ["b", ["c"]], ["a", ["b"]], ["c", ["a"]], ["d", ["a"]], ["a", ["a"]]]
+    script = ("var PEOPLE = " + json.dumps(people) + ";\n" + "".join(parts) + "\nvar cases = " + json.dumps(cases) +
+              ";\nvar out = []; for (var i = 0; i < cases.length; i++) out.push(apartFrom(cases[i][0], cases[i][1]));\n" +
+              "process.stdout.write(JSON.stringify(out));\n")
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    found = json.loads(done.stdout)
+    expected = [matchmaker.apart_from(people, c[0], c[1]) for c in cases]
+    assert found == expected == ["a", None, "b", "a", None, None]

@@ -19,6 +19,9 @@ A person is what they'd tell their own bot:
   calendar  -- the next 7 days: date -> the day parts they're free
   sleeps    -- optional, for someone who works nights: when they sleep ("8am-3pm"), since a free
                slot then may still be sleep (the matcher asks first, Nov 27 Example #85)
+  keep_apart -- optional: ids of people they're never grouped with, bare or as {"id", "why"}: a
+               "wouldn't meet again" (Nov 10 Example #12) or a work tie (Nov 27 Example #87). The
+               why is private; code only keeps the pair out of one group (matchmaker.kept_apart)
   brief     -- the same thing in plain words, as they'd say it to their bot
 """
 

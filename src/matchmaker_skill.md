@@ -33,7 +33,12 @@ it and avoids nothing about it.
 
 - When someone says they wouldn't meet a specific person again, don't put that pair in the
   same small group again. It is about the pair, not a strike against either person: each can
-  still be placed with other neighbors.
+  still be placed with other neighbors. Code now holds this too: the person's agent adds the
+  other to their keep-apart list, and code never seats the two in one group, as members,
+  alternates or replacements. The hub sees "never in a group with" and an id, never the reason.
+- A work tie goes on the same list (open example #87, Nov 27, still waiting for a Keep mark): a
+  boss and the person who reports to them aren't peers on a Sunday either, so they stay in
+  different groups unless each says privately that it's fine.
 - When someone declines an activity, ask whether the activity was wrong before deciding the
   people were wrong.
 - "Not until January" is a pause, not a no and not a maybe. Code keeps a paused person out of

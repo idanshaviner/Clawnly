@@ -126,10 +126,24 @@ def _person_line(p, plans=0):
     if sleep_hours(p) is not None:
         # a night-shift worker's free daytime is often their sleep (Nov 27 Example #85)
         sleeps = "; sleeps " + p["sleeps"] + " (works nights)"
+    apart = ""
+    if isinstance(p.get("keep_apart"), list) and len(p["keep_apart"]) > 0:
+        # who they're never grouped with, by id only: the reason is private (Examples #12, #87)
+        ids = []
+        i = 0
+        while i < len(p["keep_apart"]):
+            entry = p["keep_apart"][i]
+            if isinstance(entry, dict):
+                entry = entry.get("id")
+            if isinstance(entry, str):
+                ids.append(entry)
+            i += 1
+        if len(ids) > 0:
+            apart = "; never in a group with " + ", ".join(ids)
     already = ""
     if plans > 0:
         already = "; plans this week: " + str(plans)
-    return "  " + p["id"] + " " + p["name"] + ", " + str(p["age"]) + ", " + p["archetype"] + kids + ", " + p["area"] + ": " + ", ".join(likes) + avoid + sleeps + already
+    return "  " + p["id"] + " " + p["name"] + ", " + str(p["age"]) + ", " + p["archetype"] + kids + ", " + p["area"] + ": " + ", ".join(likes) + avoid + sleeps + apart + already
 
 
 def _liked_here(person, activity):
@@ -544,6 +558,41 @@ def sleep_hours(person):
     return parse_hours(sleeps)
 
 
+def _lists_apart(person, other_id):
+    apart = person.get("keep_apart")
+    if not isinstance(apart, list):
+        return False
+    i = 0
+    while i < len(apart):
+        entry = apart[i]
+        i += 1
+        if isinstance(entry, dict):
+            entry = entry.get("id")
+        if isinstance(entry, str) and entry == other_id:
+            return True
+    return False
+
+
+def kept_apart(a, b):
+    # two people code never puts in one group: one said they wouldn't meet the other again (Nov 10
+    # Example #12, kept), or they have a work tie, like a boss and the person who reports to them
+    # (Nov 27 Example #87). Either side listing the other is enough. It is about the pair, never a
+    # strike against either person: each can still be placed with everyone else. The reason stays
+    # private: code only ever says the two aren't seated together.
+    return _lists_apart(a, b["id"]) or _lists_apart(b, a["id"])
+
+
+def apart_from(people, person_id, ids):
+    # the first of ids that person_id is kept apart from, or None
+    i = 0
+    while i < len(ids):
+        other = ids[i]
+        i += 1
+        if other != person_id and other in people and kept_apart(people[person_id], people[other]):
+            return other
+    return None
+
+
 def _overlaps(hours, window):
     # do two clock spans overlap? a span past midnight (10pm-6am) is read as 22-30, so check the
     # window a day earlier and later too
@@ -673,6 +722,15 @@ def _resolve_payload(groups, people, plans=None):
     return "\n".join(lines)
 
 
+def _ids(members):
+    out = []
+    i = 0
+    while i < len(members):
+        out.append(members[i]["id"])
+        i += 1
+    return out
+
+
 def _fill_pools(groups, rooms, people, day):
     # each group with a no or a counter gets its free list: keen people in its break room
     # who haven't been asked today and whose profile has nothing against it, fewest plans first
@@ -704,6 +762,8 @@ def _fill_pools(groups, rooms, people, day):
             if keenness(people[pid], activity) < STRONG:
                 continue
             if len(conflicts(people[pid], activity, group["part"], group["time"], day)) > 0:
+                continue
+            if apart_from(people, pid, _ids(group["members"])) is not None:
                 continue
             group["pool"].append(pid)
 
@@ -924,6 +984,12 @@ def check_plan(raw, rooms, max_groups, people):
             if pid in taken or pid in members:
                 rejected.append(people[pid]["name"] + " was already in another group")
                 continue
+            clash = apart_from(people, pid, members)
+            if clash is not None:
+                # a pair kept apart never shares a group (Examples #12, #87); the first one stays
+                rejected.append(people[pid]["name"] + " isn't grouped with " + people[clash]["name"] +
+                                " (kept apart, for a reason that stays private)")
+                continue
             if keenness(people[pid], activity) < STRONG:
                 mild.append(pid)
                 rejected.append(people[pid]["name"] + " is only up for " + activity["name"] + ": an alternate, not a member")
@@ -953,7 +1019,8 @@ def check_plan(raw, rooms, max_groups, people):
         while k < len(alts) and len(alternates) < 2:
             aid = str(alts[k])
             k += 1
-            if _in_room(room, aid) and aid not in taken and aid not in members and aid not in alternates:
+            if _in_room(room, aid) and aid not in taken and aid not in members and aid not in alternates \
+                    and apart_from(people, aid, members) is None:
                 alternates.append(aid)
         proposals = r.get("proposals")
         if not isinstance(proposals, dict):
@@ -1314,6 +1381,24 @@ def _resolve_jobs(run, res, groups, people, round_no=2):
             # one person is only ever asked for one group in a round
             if pid in claimed and claimed[pid] != group["id"]:
                 run.log("code", "check", "Rejected: " + who + " is already being asked for " + claimed[pid] + ".")
+                continue
+            # a pair kept apart never shares a group, counting whoever is being asked with them (Examples #12, #87)
+            near = []
+            m = 0
+            while m < len(group["members"]):
+                if group["members"][m]["state"] != "no":
+                    near.append(group["members"][m]["id"])
+                m += 1
+            others = list(claimed.keys())
+            o = 0
+            while o < len(others):
+                if claimed[others[o]] == group["id"]:
+                    near.append(others[o])
+                o += 1
+            clash = apart_from(people, pid, near)
+            if clash is not None:
+                run.log("code", "check", "Rejected: " + who + " isn't grouped with " + people[clash]["name"] +
+                        " (kept apart, for a reason that stays private).", group["id"])
                 continue
             claimed[pid] = group["id"]
             jobs.append((group, pid, str(ask.get("message") or ""), round_no))

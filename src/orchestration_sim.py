@@ -508,6 +508,15 @@ def _count_plans(plans, data):
         g += 1
 
 
+def _count_invites(invites, data):
+    # everyone the hub asked today got one invite, whether or not their group went ahead
+    asked = data.get("invited") or []
+    i = 0
+    while i < len(asked):
+        invites[asked[i]] = invites.get(asked[i], 0) + 1
+        i += 1
+
+
 def _count(events, day, kind):
     n = 0
     i = 0
@@ -538,10 +547,16 @@ async def simulate(people, days, max_groups, client, out_dir, ceiling=None, stag
     day_results = []
     # plans carry over from day to day, so the matchmaker can favor people with fewer
     plans = {}
+    # invites count per calendar week (Monday to Sunday): about matchmaker.WEEKLY_INVITES each
+    invites = {}
+    week = None
     d = 0
     while d < len(days):
         day = datetime.date.fromisoformat(days[d])
         d += 1
+        if day.isocalendar()[:2] != week:
+            week = day.isocalendar()[:2]
+            invites = {}
         rec.day = day.isoformat()
         rec.data = None
         if rec.stopped:
@@ -550,11 +565,14 @@ async def simulate(people, days, max_groups, client, out_dir, ceiling=None, stag
             continue
         rec.add("day_start", text="Planning " + matchmaker.day_label(day) + " for " + str(len(people)) +
                 " neighbors, up to " + str(max_groups) + " groups. " + str(len(plans)) +
-                " of them already have a plan this week.", plans_before=dict(plans))
+                " of them already have a plan this week.", plans_before=dict(plans),
+                invites_before=dict(invites))
         before_rows = _ai_call_max_id()
-        data = await matchmaker.run_day(day, max_groups, people, recording, on_progress=rec.progress, plans=dict(plans))
+        data = await matchmaker.run_day(day, max_groups, people, recording, on_progress=rec.progress, plans=dict(plans),
+                                         invites=dict(invites))
         _harvest(rec, data)
         _count_plans(plans, data)
+        _count_invites(invites, data)
         with open(os.path.join(out_dir, "days", rec.day + ".json"), "w", encoding="utf-8") as f:
             f.write(scrub(json.dumps(data, indent=1)))
         # three separate records of the calls: the run dict, this harness, and db.ai_calls

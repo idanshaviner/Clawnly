@@ -48,6 +48,19 @@ it and avoids nothing about it.
   end is vague ("after the holidays", "for a while"), the agent asks for a date instead of
   guessing; until they give one, no pause is set.
 
+## How many invites one person gets
+
+From open examples #94 and #96 (Nov 30) and Review #21, still waiting for Keep marks:
+- Each person gets about 2 invites a week, best fit first. Four invites in three days feel like
+  spam even to someone keen: the good one gets buried and they start skipping all of them.
+- Never two invites for the same evening.
+- When nothing fits someone well this week, send nothing. A filler they only half want teaches
+  them Clawnly invites are skippable. Their agent says nothing fit, and they are first in line
+  next week.
+- Code holds this as a soft default: anyone who already got their invites this week sits out the
+  break rooms until Monday. A person can ask their agent for more or fewer (invites_per_week).
+  Spend someone's last invite of the week only on a strong fit.
+
 ## Free isn't the same as awake
 
 From open example #85 (Nov 27), still waiting for a Keep mark:

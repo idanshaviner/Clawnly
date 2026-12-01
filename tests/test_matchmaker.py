@@ -1361,3 +1361,71 @@ def test_the_browser_copy_keeps_the_same_pairs_apart():
     found = json.loads(done.stdout)
     expected = [matchmaker.apart_from(people, c[0], c[1]) for c in cases]
     assert found == expected == ["a", None, "b", "a", None, None]
+
+
+# ----- how many invites one person gets (Nov 30 Examples #94, #96; Review #21) -----
+
+def test_invite_limit_is_a_soft_default_a_person_can_change():
+    assert matchmaker.WEEKLY_INVITES == 2
+    assert matchmaker.invite_limit({"id": "p1"}) == 2
+    assert matchmaker.invite_limit({"id": "p1", "invites_per_week": 1}) == 1
+    assert matchmaker.invite_limit({"id": "p1", "invites_per_week": 4}) == 4
+    assert matchmaker.invite_limit({"id": "p1", "invites_per_week": 0}) == 0
+    # junk falls back to the default, never to "no limit"
+    for junk in [-1, 99, "3", None, True, 2.5]:
+        assert matchmaker.invite_limit({"id": "p1", "invites_per_week": junk}) == 2
+
+
+def test_someone_who_got_this_weeks_invites_sits_out_every_break_room():
+    people = town()
+    index = {p["id"]: p for p in people}
+    rooms = rooms_for(people)
+    busy = rooms[0]["candidates"][0]["id"]
+    once = rooms[0]["candidates"][1]["id"]
+    asked_less = rooms[0]["candidates"][2]["id"]
+    index[asked_less] = dict(index[asked_less], invites_per_week=3)
+    held = matchmaker.hold_back_invited(rooms, index, {busy: 2, once: 1, asked_less: 2})
+    assert held == [busy]
+    everyone = [c["id"] for room in rooms for c in room["candidates"]]
+    assert busy not in everyone
+    # one invite so far, or a person who asked for more, stays in play
+    assert once in everyone and asked_less in everyone
+    # so the hub can't seat them either
+    raw = {"groups": [{"activity": rooms[0]["activity"], "part": rooms[0]["part"], "members": [busy, once, asked_less]}]}
+    groups, rejected = matchmaker.check_plan(raw, rooms, 10, index)
+    assert [m["id"] for m in groups[0]["members"]] == [once, asked_less]
+    assert any(index[busy]["name"] in r for r in rejected)
+
+
+def test_the_planner_sees_invites_left_and_is_told_none_beats_lukewarm():
+    p = town()[0]
+    assert "invites this week" not in matchmaker._person_line(p)
+    assert "invites this week: 1 of 2" in matchmaker._person_line(p, 0, 1)
+    assert "invites this week: 1 of 4" in matchmaker._person_line(dict(p, invites_per_week=4), 0, 1)
+    system = matchmaker._plan_system(DAY, 5)
+    assert "About 2 invites a week" in system and "no invite beats a lukewarm one" in system
+    assert "first in line next week" in system
+    assert "How many invites one person gets" in matchmaker.skill()
+
+
+def test_a_run_holds_back_the_fully_invited_and_reports_who_it_asked():
+    reset_db()
+    people = town()
+    plan = two_group_plan(rooms_for(people))
+    full = plan["groups"][0]["members"][0]
+    data = run(matchmaker.run_day(DAY, 5, people, fake(plan), invites={full: 2}))
+    assert data["status"] == "done"
+    assert full in data["heldBack"]
+    seated = [m["id"] for g in data["groups"] for m in g["members"]]
+    assert full not in seated
+    # everyone asked is an invite, and nobody held back was asked
+    assert sorted(data["invited"]) == sorted(set(seated))
+    assert any("got their invites this week" in line["text"] for line in data["log"])
+    # the planner was told who already has one invite
+    plan_call = [c for c in data["calls"] if c["kind"] == "orchestrator plan"][0]
+    assert "invites this week:" not in plan_call["prompt"]
+    one = plan["groups"][1]["members"][0]
+    data = run(matchmaker.run_day(DAY, 5, people, fake(plan), invites={one: 1}))
+    plan_call = [c for c in data["calls"] if c["kind"] == "orchestrator plan"][0]
+    assert "invites this week: 1 of 2" in plan_call["prompt"]
+    assert data["heldBack"] == []

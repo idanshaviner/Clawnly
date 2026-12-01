@@ -4,6 +4,7 @@ Hub and spoke, never agent to agent. For one day in the neighborhood:
 
   1. break rooms (code, demand.break_room): one per activity and time of day,
      holding every neighbor who is free, keen, can afford it and doesn't avoid it.
+     Anyone who already got this week's invites (about WEEKLY_INVITES) sits today out.
   2. plan (Opus): the matchmaker picks groups from the break rooms, with
      alternates and a personal proposal to each person's agent. Rooms list the
      people with fewer plans this week first. Code keeps only people who are in
@@ -72,6 +73,12 @@ LAST_ROUND = 3
 FIRST_MEETUP_MAX = catalog.GROUP_MAX
 # an activity at a neighbor's house: strangers meet first in a public place, so a first meetup names
 # a public spot and the home waits for a group that has met (Nov 20 review, Example #57)
+# how many invites one person gets in a week (Nov 30 review, Examples #94 and #96, Review #21): four
+# invites in three days felt like spam and buried the good one. A soft default, not a cap on judgment:
+# a profile can set its own invites_per_week (0 to 7) when the person asked for more or fewer. Code
+# holds people who already got theirs out of the break rooms until next week; the matchmaker still
+# decides whether anyone gets one at all (none beats a lukewarm one).
+WEEKLY_INVITES = 2
 HOME_NOTE = ("AT A NEIGHBOR'S HOME (strangers meet first in public: for a first meetup name a public spot "
              "nearby, like the Black Diamond Library or Bakery, and save the home for a group that has met)")
 
@@ -103,7 +110,7 @@ def _index(items):
 
 # ----- prompts: each system prompt carries one marker phrase (ai_log.PURPOSES) -----
 
-def _person_line(p, plans=0):
+def _person_line(p, plans=0, invites=0):
     # one compact line per person; the plan lists each person once, however many rooms they're in
     likes = []
     i = 0
@@ -143,7 +150,11 @@ def _person_line(p, plans=0):
     already = ""
     if plans > 0:
         already = "; plans this week: " + str(plans)
-    return "  " + p["id"] + " " + p["name"] + ", " + str(p["age"]) + ", " + p["archetype"] + kids + ", " + p["area"] + ": " + ", ".join(likes) + avoid + sleeps + apart + already
+    left = ""
+    if invites > 0:
+        # an invite spent on a lukewarm fit is one fewer for a good one (Examples #94, #96)
+        left = "; invites this week: " + str(invites) + " of " + str(invite_limit(p))
+    return "  " + p["id"] + " " + p["name"] + ", " + str(p["age"]) + ", " + p["archetype"] + kids + ", " + p["area"] + ": " + ", ".join(likes) + avoid + sleeps + apart + already + left
 
 
 def _liked_here(person, activity):
@@ -187,6 +198,7 @@ def _plan_system(day, max_groups):
         "- A room marked DROP-IN is a real event people wander through (a market, an open house): its hours are not a meeting time. Pick one meeting time inside them and name a meeting spot in every proposal (for example the front entrance at 10am, then coffee after one lap), or people come and go without ever meeting.",
         "- A room marked AT A NEIGHBOR'S HOME happens at someone's house. These people have never met, and strangers meet first in a public place: name a public spot nearby (the Black Diamond Library, the Bakery) in the proposal, and leave the home for a group that has met and wants a second meetup.",
         "- AFTER DARK, ENDS AFTER DARK and DARK BY say when it gets dark that day: check it against what each person told their agent (no driving after dark), and pick an earlier time or have their agent ask first. COLD AND WET OUTSIDE: say so in every proposal.",
+        "- About " + str(WEEKLY_INVITES) + " invites a week each (see invites this week): no invite beats a lukewarm one; first in line next week.",
         "- Name up to 2 alternates per group from the same break room, in case someone declines.",
         "- Write a short, personal proposal to each member's agent: what, when, where, how many others, and why it fits this person. Don't name the other people yet.",
         "- In the why and the proposals, describe only interests people actually have: someone in a trivia room for the craft beer isn't a trivia fan. Check what a person avoids against a FIXED time.",
@@ -221,9 +233,11 @@ def _fewest_plans_first(rooms, plans):
         i += 1
 
 
-def _plan_payload(rooms, people, plans=None, day=None):
+def _plan_payload(rooms, people, plans=None, day=None, invites=None):
     if plans is None:
         plans = {}
+    if invites is None:
+        invites = {}
     lines = ["BREAK ROOMS:"]
     listed = []
     seen = {}
@@ -285,7 +299,7 @@ def _plan_payload(rooms, people, plans=None, day=None):
     lines.append("PEOPLE:")
     k = 0
     while k < len(listed):
-        lines.append(_person_line(people[listed[k]], plans.get(listed[k], 0)))
+        lines.append(_person_line(people[listed[k]], plans.get(listed[k], 0), invites.get(listed[k], 0)))
         k += 1
     return "\n".join(lines)
 
@@ -593,6 +607,51 @@ def apart_from(people, person_id, ids):
     return None
 
 
+def invite_limit(person):
+    # this person's invites a week: their own number when they gave one, else WEEKLY_INVITES
+    n = person.get("invites_per_week")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0 or n > 7:
+        return WEEKLY_INVITES
+    return n
+
+
+def hold_back_invited(rooms, people, invites):
+    # takes everyone who already got this week's invites out of every break room, so the hub can't
+    # seat them, list them as alternates or ask them as a replacement; returns their ids, sorted.
+    # invites: {person id: invites sent this week before today}
+    held = {}
+    i = 0
+    while i < len(rooms):
+        kept = []
+        j = 0
+        while j < len(rooms[i]["candidates"]):
+            c = rooms[i]["candidates"][j]
+            j += 1
+            person = people.get(c["id"])
+            if person is not None and invites.get(c["id"], 0) >= invite_limit(person):
+                held[c["id"]] = True
+                continue
+            kept.append(c)
+        rooms[i]["candidates"] = kept
+        i += 1
+    return sorted(held.keys())
+
+
+def invited(groups):
+    # everyone the hub asked today, in any group and any round: each one is an invite they received
+    out = []
+    g = 0
+    while g < len(groups):
+        m = 0
+        while m < len(groups[g]["members"]):
+            pid = groups[g]["members"][m]["id"]
+            if pid not in out:
+                out.append(pid)
+            m += 1
+        g += 1
+    return out
+
+
 def _overlaps(hours, window):
     # do two clock spans overlap? a span past midnight (10pm-6am) is read as 22-30, so check the
     # window a day earlier and later too
@@ -681,9 +740,11 @@ def _resolve_system(day):
     ])
 
 
-def _resolve_payload(groups, people, plans=None):
+def _resolve_payload(groups, people, plans=None, invites=None):
     if plans is None:
         plans = {}
+    if invites is None:
+        invites = {}
     lines = ["GROUPS:"]
     i = 0
     while i < len(groups):
@@ -716,7 +777,7 @@ def _resolve_payload(groups, people, plans=None):
             lines.append("  free list:")
             k = 0
             while k < len(pool):
-                lines.append("  " + _person_line(people[pool[k]], plans.get(pool[k], 0)))
+                lines.append("  " + _person_line(people[pool[k]], plans.get(pool[k], 0), invites.get(pool[k], 0)))
                 k += 1
         i += 1
     return "\n".join(lines)
@@ -889,7 +950,7 @@ class _Run:
         self.on_progress = on_progress
         self.data = {"day": day.isoformat(), "started": _now(), "finished": None, "maxGroups": str(max_groups),
                      "plan": None, "resolve": None, "groups": [], "log": [], "calls": [], "metrics": {"calls": {}},
-                     "breakRoom": None, "status": "running"}
+                     "breakRoom": None, "heldBack": [], "invited": [], "status": "running"}
 
     def log(self, actor, kind, text, group_id=None):
         self.data["log"].append({"t": _now(), "actor": actor, "kind": kind, "text": text, "group": group_id})
@@ -1130,13 +1191,17 @@ async def _ask_all(run, people, jobs):
     await asyncio.gather(*[_ask_agent(run, people, j[0], j[1], j[2], j[3], gate) for j in jobs])
 
 
-async def run_day(day, max_groups=10, people_list=None, client=None, on_progress=None, plans=None):
+async def run_day(day, max_groups=10, people_list=None, client=None, on_progress=None, plans=None, invites=None):
     # plans `day` for the neighborhood and returns the run dict. plans: {person id: how many plans
-    # they already have this week}, so the matchmaker favors the people with fewer
+    # they already have this week}, so the matchmaker favors the people with fewer. invites: {person
+    # id: invites they already got this week}; anyone at their weekly number sits today out. The run
+    # dict's "invited" lists everyone asked today, so the caller can add one invite each.
     if people_list is None:
         people_list = demand_people(day)
     if plans is None:
         plans = {}
+    if invites is None:
+        invites = {}
     people = _index(people_list)
     if client is None:
         client = config.get_client()
@@ -1145,6 +1210,9 @@ async def run_day(day, max_groups=10, people_list=None, client=None, on_progress
     try:
         # 1. break rooms, in code
         rooms = demand.break_room(people_list, catalog.ACTIVITIES, day)
+        held = hold_back_invited(rooms, people, invites)
+        data["heldBack"] = held
+        rooms = [room for room in rooms if len(room["candidates"]) > 0]
         rooms.sort(key=_room_strength, reverse=True)
         _fewest_plans_first(rooms, plans)
         in_any = {}
@@ -1173,11 +1241,14 @@ async def run_day(day, max_groups=10, people_list=None, client=None, on_progress
         if already > 0:
             run.log("code", "check", "Neighbors who already have a plan this week: " + str(already) +
                     ". Each break room lists them after people with fewer.")
+        if len(held) > 0:
+            run.log("code", "check", "Neighbors who already got their invites this week (about " + str(WEEKLY_INVITES) +
+                    " each): " + str(len(held)) + ". They sit today out and are first in line next week.")
         run.progress()
 
         # 2. the plan
         raw = await run.ask("orchestrator plan", config.MODEL_PREMIUM, _plan_system(day, max_groups),
-                            _plan_payload(rooms, people, plans, day), 16000, config.HUB_EFFORT)
+                            _plan_payload(rooms, people, plans, day, invites), 16000, config.HUB_EFFORT)
         thoughts = ""
         if isinstance(raw, dict):
             thoughts = str(raw.get("thoughts") or "")
@@ -1228,7 +1299,7 @@ async def run_day(day, max_groups=10, people_list=None, client=None, on_progress
                 break
             _log_pools(run, groups, people)
             res = await run.ask("orchestrator resolve", config.MODEL_PREMIUM, _resolve_system(day),
-                                _resolve_payload(groups, people, plans), 16000, config.HUB_EFFORT)
+                                _resolve_payload(groups, people, plans, invites), 16000, config.HUB_EFFORT)
             thoughts = ""
             if isinstance(res, dict):
                 thoughts = str(res.get("thoughts") or "")
@@ -1287,6 +1358,8 @@ async def run_day(day, max_groups=10, people_list=None, client=None, on_progress
     except Exception as error:
         data["status"] = "failed"
         run.log("system", "system", "Run stopped: " + str(error)[:200])
+    # everyone asked counts as an invite, even when their group fell through
+    data["invited"] = invited(data["groups"])
     data["finished"] = _now()
     run.progress()
     return data

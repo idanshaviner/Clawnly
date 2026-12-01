@@ -391,3 +391,27 @@ def test_the_retest_town_is_the_same_neighbors_busier_and_pickier():
     harder = sim.town_for(stage)
     assert [p["name"] for p in harder] == [p["name"] for p in plain]
     assert sim.town_for(sim.STAGES["town"]) == plain
+
+
+def test_invites_carry_over_inside_a_week_and_start_fresh_on_monday(tmp_path):
+    reset_db()
+    people = people_for()
+    # Friday, Saturday, then Monday of the next week
+    days = ["2026-10-30", "2026-10-31", "2026-11-02"]
+    plans = [plan_from_rooms(people, day=d) for d in days]
+    asked = []
+
+    def plan_for_the_day(system, content):
+        asked.append(content)
+        return json.dumps(plans[len(asked) - 1])
+
+    client = FakeClient(matchmaker={"mm_plan": plan_for_the_day, "mm_agent": agent_says("yes"),
+                                    "mm_resolve": keep, "mm_message": message_for_final})
+    out, manifest = simulate(tmp_path, people, client, days=days)
+    starts = [e for e in read_jsonl(os.path.join(out, "full_simulation.jsonl")) if e["type"] == "day_start"]
+    assert starts[0]["invites_before"] == {}
+    first_day = [pid for g in plans[0]["groups"] for pid in g["members"]]
+    assert first_day and starts[1]["invites_before"] == {pid: 1 for pid in first_day}
+    assert "invites this week: 1 of 2" in asked[1]
+    # a new week: everyone starts again
+    assert starts[2]["invites_before"] == {}

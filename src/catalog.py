@@ -31,6 +31,14 @@ Each activity:
                 a backyard). Strangers meet first in a public place, so the
                 matchmaker is told to name a public spot nearby for a first meetup
                 and save the home for a group that has met (Nov 20 review, Example #57).
+  format     -- how people take part. "together" (the default) means the group shares one
+                activity in one room. "one_at_a_time" is a help desk or a one-on-one session:
+                each person waits their turn with a volunteer, so nobody meets (Dec 1 review,
+                Example #98). "online" is a video class: everyone stays at their own kitchen
+                table (Nov 30 review, Example #91). Only "together" ever gets a break room.
+  team       -- for an event played in teams of a set size (a puzzle party in teams of four,
+                pickleball doubles): the group is sized to one full team, so no stranger is
+                added to fill it (Dec 1 review, Example #99). None means no set size.
 
 SUNSET is roughly when it gets dark in Black Diamond in each month (local time, mid-month,
 in hours: 16.25 is 4:15pm). In December it's dark by about 4:15pm, so "doesn't drive after dark"
@@ -46,6 +54,10 @@ group to actually talk (Nov 18 review, Example #47).
 
 GROUP_MIN = 2
 GROUP_MAX = 5
+
+# how people take part in an activity (see "format" above); only TOGETHER is a meetup
+TOGETHER = "together"
+FORMATS = [TOGETHER, "one_at_a_time", "online"]
 
 NEIGHBORHOOD = "Black Diamond, WA"
 
@@ -76,7 +88,8 @@ EVERY_DAY = [0, 1, 2, 3, 4, 5, 6]
 WEEKEND = [5, 6]
 
 
-def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=None, dropin=None, family=False, home=False):
+def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=None, dropin=None, family=False, home=False,
+       format=TOGETHER, team=None):
     times = {}
     if fixed is not None:
         times = fixed
@@ -85,7 +98,7 @@ def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=
         window = dropin
     return {"id": id, "name": name, "neighborhood": NEIGHBORHOOD, "where": where, "tags": tags,
             "traits": traits, "days": days, "parts": parts, "months": months, "cost": cost, "outdoor": outdoor,
-            "fixed": times, "dropin": window, "family": family, "home": home}
+            "fixed": times, "dropin": window, "family": family, "home": home, "format": format, "team": team}
 
 
 ACTIVITIES = [
@@ -146,8 +159,10 @@ ACTIVITIES = [
     _a("little-league", "Catch a Little League game", "the ballfield by Black Diamond Elementary",
        ["baseball", "watch_sports"], [], [0, 2, 5], ["evening"], [4, 5, 6], "free", True,
        {"evening": "6pm-8pm"}),
+    # doubles is four players on one court: a group of four fills it without a stranger
     _a("pickleball", "Pickleball doubles", "public courts in Maple Valley",
-       ["pickleball"], ["competitive"], EVERY_DAY, ["morning", "evening"], ALL_YEAR, "free", True),
+       ["pickleball"], ["competitive"], EVERY_DAY, ["morning", "evening"], ALL_YEAR, "free", True,
+       None, None, False, False, TOGETHER, 4),
     _a("golf", "Nine holes at Lake Wilderness", "Lake Wilderness Golf Course, Maple Valley",
        ["golf"], ["spending_money"], EVERY_DAY, ["morning", "afternoon"], WARM, "mid", True),
     _a("rc-planes", "Fly RC planes at Flaming Geyser", "Flaming Geyser State Park model airfield",
@@ -192,6 +207,29 @@ ACTIVITIES = [
        ["volunteering", "hiking"], ["early_mornings"], [5], ["morning"], ALL_YEAR, "free", True,
        {"morning": "9am-12pm"}),
 ]
+
+
+def meets_together(activity):
+    # True when the people in a group share one activity in one room. A help desk (one person at
+    # a time) or an online class isn't a meetup, whatever its topic (Examples #91 and #98).
+    return (activity.get("format") or TOGETHER) == TOGETHER
+
+
+def team_size(activity):
+    # the set team size of an activity played in teams (Example #99), or None
+    team = activity.get("team")
+    if isinstance(team, int) and not isinstance(team, bool) and team >= GROUP_MIN:
+        return team
+    return None
+
+
+def group_max(activity):
+    # the biggest group for this activity: one full team when it's played in teams that fit a
+    # first meetup, otherwise GROUP_MAX
+    team = team_size(activity)
+    if team is not None and team <= GROUP_MAX:
+        return team
+    return GROUP_MAX
 
 
 def get(activity_id):

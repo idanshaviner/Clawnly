@@ -79,7 +79,26 @@
   function selectedIf(flag) { if (flag) return " selected"; return ""; }
 
   // ---- the break room: common ground, found in code (same rules as src/demand.py) ----
+  // how people take part: only "together" is a meetup (catalog.meets_together, Examples #91 and #98)
+  function meetsTogether(a) { return (a.format || "together") === "together"; }
+  // the set team size of an event played in teams, or null (catalog.team_size, Example #99)
+  function teamSize(a) {
+    var t = a.team;
+    if (typeof t === "number" && Math.floor(t) === t && t >= DATA.groupMin) return t;
+    return null;
+  }
+  // one full team when it fits a first meetup, else groupMax (catalog.group_max)
+  function groupMaxFor(a) {
+    var t = teamSize(a);
+    if (t !== null && t <= DATA.groupMax) return t;
+    return DATA.groupMax;
+  }
+  function teamNote(t) {
+    if (t <= DATA.groupMax) return "TEAMS OF " + t;
+    return "TEAMS OF " + t + " (bigger than a first meetup: say the team is filled from outside the group)";
+  }
   function fit(p, a, iso, part) {
+    if (!meetsTogether(a)) return { score: 0, why: "doesn't meet together (" + String(a.format).replace(/_/g, " ") + ")" };
     if (!has(a.months, monthOf(iso))) return { score: 0, why: "out of season" };
     if (!has(a.days, weekday(iso)) || !has(a.parts, part)) return { score: 0, why: "not running then" };
     var until = pausedUntil(p, iso);
@@ -296,14 +315,15 @@
       "The break rooms below were built by code: one per activity and time of day that can run that day, holding every neighbor who is free then, interested, can afford it and doesn't avoid anything about it. Each room lists the people with a strong interest as id:keenness [which of the activity's tags they like] (higher is better), then the rest of them by id, then the people only mildly interested. PEOPLE has one line per listed person, once each, with what they avoid.",
       "",
       "Plan up to " + maxGroups + " groups:",
-      "- Size each group to fit the activity and the people, from 2 to " + DATA.groupMax + " members. Two neighbors having a beer over the game is a group. Strangers meeting for the first time talk best in a small group, about 3 or 4 adults (kids who come with their own parent don't count). When more people fit one event, make a second group with its own meeting time and spot instead of one big group; code keeps only the first " + DATA.groupMax + " members of any group.",
+      "- Size each group to fit the activity and the people, from 2 to " + DATA.groupMax + " members. Strangers meeting for the first time talk best in a small group, about 3 or 4 adults (kids who come with their own parent don't count). When more people fit one event, make a second group with its own meeting time and spot instead of one big group; code keeps only the first " + DATA.groupMax + " members of any group.",
       "- Each person in at most one group. Use only people in that break room.",
       "- Members need a strong interest. People listed as mild can be alternates, never members.",
       "- Prefer groups whose members share more than the activity (overlapping likes, similar stage of life), so they'd enjoy each other.",
       "- Spread plans across many people rather than stacking the keenest into one group.",
       "- Pick a specific time inside the day part (morning " + PART_HOURS.morning + ", afternoon " + PART_HOURS.afternoon + ", evening " + PART_HOURS.evening + "). A room marked FIXED is a real event (a game, a concert): use exactly that time.",
-      "- A room marked DROP-IN is a real event people wander through (a market, an open house): its hours are not a meeting time. Pick one meeting time inside them and name a meeting spot in every proposal (for example the front entrance at 10am, then coffee after one lap), or people come and go without ever meeting.",
-      "- A room marked AT A NEIGHBOR'S HOME happens at someone's house. These people have never met, and strangers meet first in a public place: name a public spot nearby (the Black Diamond Library, the Bakery) in the proposal, and leave the home for a group that has met and wants a second meetup.",
+      "- A room marked DROP-IN is a real event people wander through (a market, an open house): its hours are not a meeting time. Pick one meeting time inside them and name a meeting spot in every proposal, or people come and go without ever meeting.",
+      "- A room marked AT A NEIGHBOR'S HOME happens at someone's house. Strangers meet first in public: name a public spot nearby (the Black Diamond Library, the Bakery) in the proposal, and leave the home for a group that has met and wants a second meetup.",
+      "- TEAMS OF N: played in teams of N. Make the group one full team of N when that many keen people fit, so no stranger fills it.",
       "- AFTER DARK, ENDS AFTER DARK and DARK BY say when it gets dark that day: check it against what each person told their agent (no driving after dark), and pick an earlier time or have their agent ask first. COLD AND WET OUTSIDE: say so in every proposal.",
       "- Name up to 2 alternates per group from the same break room, in case someone declines.",
       "- Write a short, personal proposal to each member's agent: what, when, where, how many others, and why it fits this person. Don't name the other people yet.",
@@ -330,6 +350,8 @@
       if (dropin) header += ", DROP-IN " + dropin + " (set one meeting time and spot inside it)";
       // a neighbor's house: strangers meet first in public (matchmaker.HOME_NOTE, Nov 20 Example #57)
       if (a.home) header += ", AT A NEIGHBOR'S HOME (strangers meet first in public: for a first meetup name a public spot nearby, like the Black Diamond Library or Bakery, and save the home for a group that has met)";
+      var team = teamSize(a);
+      if (team !== null) header += ", " + teamNote(team);
       var dark = darkNote(a, s.part, iso);
       if (dark) header += ", " + dark;
       lines.push("", header + " (" + s.candidates.length + " in the room)");
@@ -648,9 +670,12 @@
       }
       if (members.length < DATA.groupMin) { rejected.push(ACTS[slot.activity].name + ": fewer than " + DATA.groupMin + " valid people"); continue; }
       // strangers meeting for the first time need a small group (matchmaker.FIRST_MEETUP_MAX, Nov 18 Example #47)
-      var extra = members.slice(DATA.groupMax);
-      members = members.slice(0, DATA.groupMax);
-      if (extra.length) rejected.push(ACTS[slot.activity].name + ": " + (members.length + extra.length) + " members is too big for a first meetup (up to " + DATA.groupMax + "), so " + extra.map(nameOf).join(", ") + " can be alternates or a second group");
+      // and an event played in teams gets one full team, not a team plus a spare (catalog.group_max, Example #99)
+      var biggest = groupMaxFor(ACTS[slot.activity]);
+      var extra = members.slice(biggest);
+      members = members.slice(0, biggest);
+      if (extra.length && biggest < DATA.groupMax) rejected.push(ACTS[slot.activity].name + ": " + (members.length + extra.length) + " members is more than one team of " + biggest + ", so " + extra.map(nameOf).join(", ") + " can be alternates or a second team");
+      else if (extra.length) rejected.push(ACTS[slot.activity].name + ": " + (members.length + extra.length) + " members is too big for a first meetup (up to " + DATA.groupMax + "), so " + extra.map(nameOf).join(", ") + " can be alternates or a second group");
       // the plan's own alternates first, then anyone it named as a member who is only mildly interested, then anyone past the size limit
       var alternates = [], alts = listOr(r.alternates).concat(mild).concat(extra);
       for (var k = 0; k < alts.length && alternates.length < 2; k++) {

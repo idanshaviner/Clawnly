@@ -1013,7 +1013,8 @@ def test_the_plan_prompt_and_the_page_carry_the_first_meetup_size():
     text = matchmaker._plan_system(datetime.date(2026, 12, 5), 5)
     assert "from 2 to 5 members" in text and "about 3 or 4 adults" in text and "second group" in text
     js = open("src/web/run-clawnly.js").read()
-    assert "members.slice(0, DATA.groupMax)" in js and "too big for a first meetup" in js
+    assert "members.slice(0, biggest)" in js and "too big for a first meetup" in js
+    assert "if (t !== null && t <= DATA.groupMax) return t;" in js
     assert "from 2 to \" + DATA.groupMax + \" members" in js
 
 
@@ -1429,3 +1430,80 @@ def test_a_run_holds_back_the_fully_invited_and_reports_who_it_asked():
     plan_call = [c for c in data["calls"] if c["kind"] == "orchestrator plan"][0]
     assert "invites this week: 1 of 2" in plan_call["prompt"]
     assert data["heldBack"] == []
+
+
+def test_a_help_desk_or_online_class_gets_no_break_room():
+    # Dec 1 review (Example #98): genealogy help is one person at a time with a volunteer, and
+    # Nov 30 (Example #91): an online class leaves everyone at their own kitchen table. Nobody meets,
+    # so whatever the topic, code never builds a break room for either.
+    day = datetime.date(2026, 12, 10)
+    base = dict(catalog.get("book-club"), days=list(range(7)), parts=["morning", "afternoon", "evening"])
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", paused_until=None,
+                  likes=[{"tag": "book_club", "weight": 3}],
+                  calendar={day.isoformat(): ["morning", "afternoon", "evening"]})
+    people = [dict(person, id="a"), dict(person, id="b"), dict(person, id="c")]
+    together = dict(base, id="talk")
+    desk = dict(base, id="help-desk", format="one_at_a_time")
+    online = dict(base, id="zoom-class", format="online")
+    assert demand.fit(people[0], together, day, "morning")[1] is None
+    assert demand.fit(people[0], desk, day, "morning") == (0, "doesn't meet together (one at a time)")
+    assert demand.fit(people[0], online, day, "morning") == (0, "doesn't meet together (online)")
+    rooms = demand.break_room(people, [together, desk, online], day)
+    assert sorted(set(r["activity"] for r in rooms)) == ["talk"]
+    # every activity in the real catalog meets together
+    assert all(catalog.meets_together(a) for a in catalog.ACTIVITIES)
+    assert catalog.meets_together({"id": "old-style"})
+
+
+def test_an_event_played_in_teams_gets_one_full_team():
+    # Dec 1 review (Example #99): a puzzle party in teams of four. Four keen neighbors make one full
+    # team, so no stranger fills it; code keeps at most one team and tells the planner the size.
+    pickle = catalog.get("pickleball")
+    assert catalog.team_size(pickle) == 4 and catalog.group_max(pickle) == 4
+    assert catalog.group_max(catalog.get("book-club")) == catalog.GROUP_MAX
+    assert catalog.team_size({"team": True}) is None and catalog.team_size({"team": 1}) is None
+    # a team bigger than a first meetup doesn't grow the group past GROUP_MAX
+    assert catalog.group_max({"team": 8}) == catalog.GROUP_MAX
+    assert "filled from outside the group" in matchmaker.team_note(8)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", likes=[{"tag": "pickleball", "weight": 3}])
+    ids = ["a", "b", "c", "d", "e"]
+    people = {}
+    for i in ids:
+        people[i] = dict(person, id=i, name=i.upper() + ". Test")
+    room = {"activity": "pickleball", "part": "morning", "candidates": [{"id": i, "score": 3} for i in ids]}
+    assert "TEAMS OF 4" in matchmaker._plan_payload([room], people)
+    assert "TEAMS OF N" in matchmaker._plan_system(datetime.date(2026, 12, 5), 5)
+    raw = {"groups": [{"activity": "pickleball", "part": "morning", "members": ids, "time": "9am-10:30am"}]}
+    groups, rejected = matchmaker.check_plan(raw, [room], 5, people)
+    assert [m["id"] for m in groups[0]["members"]] == ["a", "b", "c", "d"]
+    assert groups[0]["alternates"] == ["e"]
+    assert any("more than one team of 4" in r for r in rejected)
+
+
+def test_the_code_only_preview_sizes_a_team_event_to_one_team():
+    day = datetime.date(2026, 12, 5)   # a Saturday in December
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", paused_until=None,
+                  likes=[{"tag": "pickleball", "weight": 3}], calendar={day.isoformat(): ["evening"]})
+    people = [dict(person, id="p" + str(i)) for i in range(6)]
+    groups = demand.propose_groups(people, [catalog.get("pickleball")], day)["groups"]
+    assert len(groups) == 1 and len(groups[0]["members"]) == 4
+
+
+def test_the_browser_copy_skips_non_meetups_and_sizes_teams():
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    js = open("src/web/run-clawnly.js").read()
+    start = js.index("  function meetsTogether(a)")
+    end = js.index("  function fit(p, a, iso, part) {")
+    script = "var DATA = {groupMin: 2, groupMax: 5};\n" + js[start:end] + """
+var out = [meetsTogether({}), meetsTogether({format: "online"}), meetsTogether({format: "one_at_a_time"}),
+  groupMaxFor({team: 4}), groupMaxFor({team: 8}), groupMaxFor({}), teamSize({team: 1})];
+console.log(JSON.stringify(out));
+"""
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) == [True, False, False, 4, 5, 5, None]
+    assert 'if (!meetsTogether(a)) return { score: 0, why: "doesn\'t meet together ("' in js

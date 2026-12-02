@@ -82,6 +82,14 @@ From open examples #62, #67, #68 and #72 (Nov 23-24), still waiting for Keep mar
 - Read what comes with an event (dozens of dogs at a dog run, drinks at a winery) and check it
   against what someone can't be around. An allergy is a hard limit, like an avoid.
 
+## What counts as a meetup
+
+From open examples #91, #98 and #99 (Nov 30-Dec 1), still waiting for Keep marks:
+- Read the format, not just the topic. A help desk (one person at a time) or an online class
+  isn't a meetup: nobody shares a table. Code gives them no break room.
+- An event played in teams of a set size (a puzzle party in teams of four, pickleball doubles)
+  gets one full team, so no stranger fills it. Code keeps at most one team.
+
 ## Big groups of interested people
 
 - When the people who like an activity span two generations, make two groups in their own

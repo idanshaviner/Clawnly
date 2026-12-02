@@ -189,14 +189,15 @@ def _plan_system(day, max_groups):
         "The break rooms were built by code: one per activity and time of day that can run that day, holding every neighbor who is free then, interested, can afford it and doesn't avoid anything about it. Each room lists the people with a strong interest, fewest plans this week first, as id:keenness [which of the activity's tags they like] (higher is better), then the rest of them by id, then the people only mildly interested. PEOPLE has one line per listed person, once each, with what they avoid and any plans they already have this week.",
         "",
         "Plan up to " + str(max_groups) + " groups:",
-        "- Size each group to fit the activity and the people, from 2 to " + str(FIRST_MEETUP_MAX) + " members. Two neighbors having a beer over the game is a group. Strangers meeting for the first time talk best in a small group, about 3 or 4 adults (kids who come with their own parent don't count). When more people fit one event, make a second group with its own meeting time and spot instead of one big group; code keeps only the first " + str(FIRST_MEETUP_MAX) + " members of any group.",
+        "- Size each group to fit the activity and the people, from 2 to " + str(FIRST_MEETUP_MAX) + " members. Strangers meeting for the first time talk best in a small group, about 3 or 4 adults (kids who come with their own parent don't count). When more people fit one event, make a second group with its own meeting time and spot instead of one big group; code keeps only the first " + str(FIRST_MEETUP_MAX) + " members of any group.",
         "- Each person in at most one group. Use only people in that break room.",
         "- Members need a strong interest. People listed as mild can be alternates, never members.",
         "- Prefer groups whose members share more than the activity (overlapping likes, similar stage of life), so they'd enjoy each other.",
-        "- Favor people with fewer plans this week: when two people fit, the place goes to the one with fewer. Spread plans across many people rather than stacking the keenest into one group.",
+        "- Favor people with fewer plans this week: when two people fit, the place goes to the one with fewer.",
         "- Pick a specific time inside the day part (morning " + PART_HOURS["morning"] + ", afternoon " + PART_HOURS["afternoon"] + ", evening " + PART_HOURS["evening"] + "). A room marked FIXED is a real event (a game, a concert): use exactly that time.",
-        "- A room marked DROP-IN is a real event people wander through (a market, an open house): its hours are not a meeting time. Pick one meeting time inside them and name a meeting spot in every proposal (for example the front entrance at 10am, then coffee after one lap), or people come and go without ever meeting.",
-        "- A room marked AT A NEIGHBOR'S HOME happens at someone's house. These people have never met, and strangers meet first in a public place: name a public spot nearby (the Black Diamond Library, the Bakery) in the proposal, and leave the home for a group that has met and wants a second meetup.",
+        "- A room marked DROP-IN is a real event people wander through (a market, an open house): its hours are not a meeting time. Pick one meeting time inside them and name a meeting spot in every proposal, or people come and go without ever meeting.",
+        "- A room marked AT A NEIGHBOR'S HOME happens at someone's house. Strangers meet first in public: name a public spot nearby (the Black Diamond Library, the Bakery) in the proposal, and leave the home for a group that has met and wants a second meetup.",
+        "- TEAMS OF N: played in teams of N. Make the group one full team of N when that many keen people fit, so no stranger fills it.",
         "- AFTER DARK, ENDS AFTER DARK and DARK BY say when it gets dark that day: check it against what each person told their agent (no driving after dark), and pick an earlier time or have their agent ask first. COLD AND WET OUTSIDE: say so in every proposal.",
         "- About " + str(WEEKLY_INVITES) + " invites a week each (see invites this week): no invite beats a lukewarm one; first in line next week.",
         "- Name up to 2 alternates per group from the same break room, in case someone declines.",
@@ -267,6 +268,9 @@ def _plan_payload(rooms, people, plans=None, day=None, invites=None):
             header = header + ", DROP-IN " + window + " (set one meeting time and spot inside it)"
         if a.get("home"):
             header = header + ", " + HOME_NOTE
+        team = catalog.team_size(a)
+        if team is not None:
+            header = header + ", " + team_note(team)
         dark = dark_note(a, room["part"], day)
         if dark is not None:
             header = header + ", " + dark
@@ -309,6 +313,13 @@ def _plan_payload(rooms, people, plans=None, day=None, invites=None):
 LEVELS = [[3, "Loves"], [2, "Really likes"], [1, "Is up for"]]
 BUDGET_WORDS = {"free": "free things only", "low": "free or low-cost things", "any": "any cost"}
 _CLOCK = re.compile(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", re.IGNORECASE)
+
+
+def team_note(team):
+    # an event played in teams of a set size: one full team, so no stranger is added (Example #99)
+    if team <= FIRST_MEETUP_MAX:
+        return "TEAMS OF " + str(team)
+    return "TEAMS OF " + str(team) + " (bigger than a first meetup: say the team is filled from outside the group)"
 
 
 def fixed_time(activity, part):
@@ -1059,16 +1070,23 @@ def check_plan(raw, rooms, max_groups, people):
         if len(members) < 2:
             rejected.append(activity["name"] + ": fewer than 2 valid people")
             continue
-        extra = members[FIRST_MEETUP_MAX:]
-        members = members[:FIRST_MEETUP_MAX]
+        # strangers meeting for the first time need a small group (Example #47), and an event played
+        # in teams gets one full team, not a team plus a spare (Example #99)
+        biggest = min(FIRST_MEETUP_MAX, catalog.group_max(activity))
+        extra = members[biggest:]
+        members = members[:biggest]
         if len(extra) > 0:
             names = []
             e = 0
             while e < len(extra):
                 names.append(people[extra[e]]["name"])
                 e += 1
-            rejected.append(activity["name"] + ": " + str(len(members) + len(extra)) + " members is too big for a first meetup (up to " +
-                            str(FIRST_MEETUP_MAX) + "), so " + ", ".join(names) + " can be alternates or a second group")
+            if biggest < FIRST_MEETUP_MAX:
+                rejected.append(activity["name"] + ": " + str(len(members) + len(extra)) + " members is more than one team of " +
+                                str(biggest) + ", so " + ", ".join(names) + " can be alternates or a second team")
+            else:
+                rejected.append(activity["name"] + ": " + str(len(members) + len(extra)) + " members is too big for a first meetup (up to " +
+                                str(FIRST_MEETUP_MAX) + "), so " + ", ".join(names) + " can be alternates or a second group")
         alternates = []
         # the plan's own alternates first, then anyone it named as a member who is only mildly interested,
         # then anyone past the size limit

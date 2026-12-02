@@ -194,6 +194,9 @@ def paused_until(person, day):
 def fit(person, activity, day, part):
     # (score, None) if this person could join this activity in this day part,
     # else (0, the reason they can't). The score says how much they'd want to.
+    if not catalog.meets_together(activity):
+        # a help desk or an online class: nobody shares a table, so nobody meets (Examples #91, #98)
+        return 0, "doesn't meet together (" + str(activity.get("format")).replace("_", " ") + ")"
     if day.month not in activity["months"]:
         return 0, "out of season"
     if day.weekday() not in activity["days"] or part not in activity["parts"]:
@@ -260,7 +263,7 @@ def break_room(people, activities, day):
 
 def _slot_strength(slot):
     # how full and how keen a slot could be at its best
-    top = slot["candidates"][:catalog.GROUP_MAX]
+    top = slot["candidates"][:catalog.group_max(catalog.get(slot["activity"]) or {})]
     total = 0
     i = 0
     while i < len(top):
@@ -281,7 +284,8 @@ def propose_groups(people, activities, day):
         activity = catalog.get(slot["activity"])
         members = []
         j = 0
-        while j < len(slot["candidates"]) and len(members) < catalog.GROUP_MAX:
+        # one full team for an event played in teams (Example #99), else GROUP_MAX
+        while j < len(slot["candidates"]) and len(members) < catalog.group_max(activity):
             candidate = slot["candidates"][j]
             if candidate["id"] not in placed:
                 members.append(candidate)

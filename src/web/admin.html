@@ -304,7 +304,8 @@ function loadDetail(id){
     document.getElementById("detail-bar").style.width = percentJoined(nb) + "%";
     document.getElementById("detail-progress-label").textContent =
       nb.complete_count + " / " + nb.batch_threshold + " joined (" + nb.resident_count + " registered) -- "
-      + nb.would_meet_again_count + " meetup(s) where everyone would meet again";
+      + nb.would_meet_again_count + " meetup(s) where everyone would meet again, "
+      + nb.second_meetup_count + " with at least two who would";
     var triggered = document.getElementById("detail-triggered");
     if (nb.batch_triggered_at) {
       triggered.style.display = "block";

@@ -22,6 +22,7 @@ def neighborhood_progress(neighborhood):
         "resident_count": total, "batch_triggered_at": neighborhood["batch_triggered_at"],
         "public_spots": neighborhood["public_spots"],
         "would_meet_again_count": checkin.mutual_count(neighborhood["id"]),
+        "second_meetup_count": checkin.second_meetup_count(neighborhood["id"]),
     }
 
 

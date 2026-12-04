@@ -22,6 +22,8 @@ A person is what they'd tell their own bot:
   keep_apart -- optional: ids of people they're never grouped with, bare or as {"id", "why"}: a
                "wouldn't meet again" (Nov 10 Example #12) or a work tie (Nov 27 Example #87). The
                why is private; code only keeps the pair out of one group (matchmaker.kept_apart)
+  moving_on -- optional: the day they're moving away (ISO date). Within about 8 weeks of it
+               they're kept out of recurring groups, and after it out of everything (Dec 3 Example #114)
   brief     -- the same thing in plain words, as they'd say it to their bot
 """
 

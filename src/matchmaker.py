@@ -480,6 +480,10 @@ def agent_profile(person):
     until = demand.pause_date(person)
     if until is not None:
         lines.append("Asked for a break from plans until " + pause_label(until) + ".")
+    leaving = demand.moving_date(person)
+    if leaving is not None:
+        # a lasting group shouldn't be built around someone who's leaving (Dec 3 Example #114)
+        lines.append("Moving away on " + pause_label(leaving) + ": a one-time outing is fine before then, not a group meant to keep meeting.")
     days = sorted(person["calendar"].keys())
     week = []
     d = 0
@@ -516,6 +520,14 @@ def conflicts(person, activity, part, time_text, day):
     if demand.paused_until(person, day) is not None:
         # "not until January" is a pause: code refuses any yes before then (Nov 20 Example #59)
         out.append(first + " asked for a break from plans until " + pause_label(demand.pause_date(person)) + ".")
+    moving = demand.moving_away(person, activity, day)
+    if moving is not None:
+        # a group that's meant to keep meeting loses a member after one meetup (Dec 3 Example #114)
+        leaving = pause_label(demand.moving_date(person))
+        if moving.startswith("moved"):
+            out.append(first + " has moved away (on " + leaving + ").")
+        else:
+            out.append(first + " is moving away on " + leaving + ", and this is a group meant to keep meeting.")
     if part not in person["calendar"].get(day.isoformat(), []):
         out.append(first + " is busy that " + part + ".")
     hours = parse_hours(time_text)

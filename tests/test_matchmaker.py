@@ -1507,3 +1507,28 @@ console.log(JSON.stringify(out));
     done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
     assert json.loads(done.stdout) == [True, False, False, 4, 5, 5, None]
     assert 'if (!meetsTogether(a)) return { score: 0, why: "doesn\'t meet together ("' in js
+
+
+def test_a_move_is_in_the_agent_profile_and_code_refuses_a_recurring_group_before_it():
+    # Dec 3 review (Example #114): C5 is moving in early January, so her agent knows, and code
+    # refuses a yes to a December book group meant to keep meeting; a one-time event is fine
+    club = catalog.get("book-club")
+    day = datetime.date(2026, 12, 9)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", kids_at_home=False,
+                  likes=[{"tag": "book_club", "weight": 3}], moving_on="2027-01-05")
+    person["calendar"] = {day.isoformat(): ["evening"]}
+    found = matchmaker.conflicts(person, club, "evening", "6pm-8pm", day)
+    assert any("moving away on Tuesday 5 January" in c for c in found)
+    assert "Moving away on Tuesday 5 January" in matchmaker.agent_profile(person)
+    assert not any("moving away" in c for c in matchmaker.conflicts(person, dict(club, once=True), "evening", "6pm-8pm", day))
+    after = datetime.date(2027, 1, 6)
+    person["calendar"] = {after.isoformat(): ["evening"]}
+    assert any("has moved away" in c for c in matchmaker.conflicts(person, dict(club, once=True), "evening", "6pm-8pm", after))
+    assert "Moving away" not in matchmaker.agent_profile(dict(person, moving_on=None))
+    assert "Moving away" not in matchmaker.agent_profile(dict(person, moving_on="early January"))
+
+
+def test_the_browser_copy_checks_a_move_too():
+    js = open("src/web/run-clawnly.js").read()
+    assert "var moving = movingAway(p, a, iso);" in js and "if (moving) return { score: 0, why: moving };" in js
+    assert "is moving away on" in js and "Moving away on" in js

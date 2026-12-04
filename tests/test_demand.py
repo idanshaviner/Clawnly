@@ -296,3 +296,102 @@ def test_the_written_date_is_what_keeps_ben_out_until_january():
     ben = {"id": "ben", "paused_until": demand.pause_from_words("swamped with work until January", NOV20)}
     assert demand.paused_until(ben, datetime.date(2026, 12, 15)) == "2027-01-01"
     assert demand.paused_until(ben, datetime.date(2027, 1, 1)) is None
+
+
+# Dec 3 review (Example #114): Clawnly is for neighbors who'll still be here. C5 is moving to
+# Arizona in early January, so a monthly book group isn't built around her in December; a one-time
+# event is still fine until the move, and after it she is out of everything.
+def test_someone_moving_soon_is_kept_out_of_a_group_meant_to_keep_meeting():
+    kayak = catalog.get("sawyer-paddle")
+    leaving = person(moving_on="2026-11-01")   # 35 days after SUNDAY (Sep 27)
+    assert demand.moving_date(leaving) == datetime.date(2026, 11, 1)
+    assert demand.fit(leaving, kayak, SUNDAY, "afternoon") == (0, "moving away 2026-11-01")
+    # a one-time event is still fine before the move
+    once = dict(kayak, once=True)
+    assert demand.fit(leaving, once, SUNDAY, "afternoon") == (3, None)
+    # a move further out than about 8 weeks leaves time for a lasting group
+    later = person(moving_on="2026-11-23")      # 57 days out
+    assert demand.fit(later, kayak, SUNDAY, "afternoon") == (3, None)
+    edge = person(moving_on="2026-11-22")       # 56 days out: still too soon
+    assert demand.fit(edge, kayak, SUNDAY, "afternoon")[1] == "moving away 2026-11-22"
+    # on or after the move day, they are gone, one-time event or not
+    gone = person(moving_on="2026-09-27")
+    assert demand.fit(gone, once, SUNDAY, "afternoon") == (0, "moved away 2026-09-27")
+    assert demand.fit(person(moving_on="2026-09-01"), kayak, SUNDAY, "afternoon")[1] == "moved away 2026-09-01"
+    # a pause is checked first, so the stated reason stays the pause
+    both = person(paused_until="2026-10-10", moving_on="2026-10-20")
+    assert demand.fit(both, kayak, SUNDAY, "afternoon")[1] == "paused until 2026-10-10"
+
+
+def test_a_bad_moving_date_is_not_moving_and_logged_once(caplog):
+    kayak = catalog.get("sawyer-paddle")
+    for bad in ["early January", "01/04/2027", 20270104, ["2027-01-04"], True, "", None]:
+        p = person(id="mv-" + repr(bad), moving_on=bad)
+        assert demand.moving_date(p) is None
+        assert demand.fit(p, kayak, SUNDAY, "afternoon") == (3, None)
+    caplog.clear()
+    odd = person(id="mv-odd", moving_on="Arizona")
+    demand.fit(odd, kayak, SUNDAY, "afternoon")
+    demand.fit(odd, kayak, SUNDAY, "afternoon")
+    warned = [r for r in caplog.records if r.levelname == "WARNING" and "mv-odd" in r.getMessage()]
+    assert len(warned) == 1 and "moving_on" in warned[0].getMessage()
+
+
+def test_a_neighbor_moving_soon_is_never_proposed_for_a_recurring_group():
+    people = population.generate(200, seed=7, start=SUNDAY)
+    before = demand.propose_groups(people, catalog.ACTIVITIES, SUNDAY)
+    keen = before["groups"][0]["members"][0]["id"]
+    for p in people:
+        if p["id"] == keen:
+            p["moving_on"] = "2026-10-15"
+    after = demand.propose_groups(people, catalog.ACTIVITIES, SUNDAY)
+    placed = [m["id"] for g in after["groups"] for m in g["members"]]
+    assert keen not in placed and keen in after["unplaced"]
+    # nobody else's matching changes because of one person's move: everyone else is still
+    # offered the same rooms
+    rooms_before = demand.break_room([p for p in people if p["id"] != keen], catalog.ACTIVITIES, SUNDAY)
+    rooms_after = demand.break_room(people, catalog.ACTIVITIES, SUNDAY)
+    assert not any(c["id"] == keen for r in rooms_after for c in r["candidates"])
+    assert rooms_before == rooms_after
+    # the catalog marks nothing one-time by default
+    assert all(a["once"] is False for a in catalog.ACTIVITIES)
+
+
+def _js_moving(cases):
+    # run the browser copy's movingAway in node on [moving_on, once, iso] cases
+    import json
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    here = os.path.dirname(os.path.abspath(__file__))
+    js = open(os.path.join(here, "..", "src", "web", "run-clawnly.js")).read()
+    start = js.index("  var PAUSE_PATTERN")
+    end = js.index("  var COST_LEVELS")
+    script = (js[start:end] + "\nvar cases = " + json.dumps(cases) + ";\n" +
+              "var out = []; for (var i = 0; i < cases.length; i++) {\n" +
+              "  var p = { id: 'm' + i, moving_on: cases[i][0] };\n" +
+              "  out.push(movingAway(p, { once: cases[i][1] }, cases[i][2])); }\n" +
+              "process.stdout.write(JSON.stringify(out));\n")
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    return json.loads(done.stdout)
+
+
+def test_the_browser_copy_reads_a_move_the_same_way():
+    cases = []
+    for leaving in ["2026-11-01", "2026-11-22", "2026-11-23", "2026-09-27", "2026-09-01",
+                    "2027-01-04T09:00", "early January", "2027-02-30", None, ""]:
+        for once in [False, True]:
+            for day in ["2026-09-27", "2026-12-31", "2027-01-03"]:
+                cases.append([leaving, once, day])
+    found = _js_moving(cases)
+    i = 0
+    while i < len(cases):
+        leaving, once, day = cases[i]
+        expected = demand.moving_away(person(id="m" + str(i), moving_on=leaving), {"once": once},
+                                      datetime.date.fromisoformat(day))
+        assert found[i] == expected, cases[i]
+        i += 1

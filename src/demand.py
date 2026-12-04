@@ -88,24 +88,56 @@ PAUSE_PATTERN = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})(T[0-9]{2}:[0-9]{2}(:[
 _warned = set()
 
 
-def pause_date(person):
-    # the day someone's break ends, or None. A bad value ("January", "01/04/2027", a number) is
-    # treated as no pause and logged once, so one bad profile never stops matching for everyone
-    # (Nov 24 review, Idan: a malformed date crashed the whole run)
-    until = person.get("paused_until")
-    if until is None or until == "":
+def date_field(person, field, meaning):
+    # a profile date (paused_until, moving_on) as a date, or None. A bad value ("January",
+    # "01/04/2027", a number) counts as not set and is logged once, so one bad profile never stops
+    # matching for everyone (Nov 24 review, Idan: a malformed date crashed the whole run)
+    value = person.get(field)
+    if value is None or value == "":
         return None
-    if isinstance(until, str):
-        found = PAUSE_PATTERN.match(until)
+    if isinstance(value, str):
+        found = PAUSE_PATTERN.match(value)
         if found is not None:
             try:
                 return datetime.date.fromisoformat(found.group(1))
             except ValueError:
                 pass
-    key = (person.get("id"), repr(until))
+    key = (person.get("id"), field, repr(value))
     if key not in _warned:
         _warned.add(key)
-        log.warning("ignoring bad paused_until %r for person %s: treated as no pause", until, person.get("id"))
+        log.warning("ignoring bad %s %r for person %s: treated as %s", field, value, person.get("id"), meaning)
+    return None
+
+
+def pause_date(person):
+    # the day someone's break ends, or None
+    return date_field(person, "paused_until", "no pause")
+
+
+# Dec 3 review (Example #114): Clawnly is for neighbors who'll still be here. A group meant to keep
+# meeting needs a few more meetups after the first, so someone moving within about 8 weeks isn't
+# built into one; a one-time event (catalog "once") is still fine until the move.
+MOVING_SOON_DAYS = 56
+
+
+def moving_date(person):
+    # the day someone told their agent they're moving away ("moving to Arizona in early January"
+    # becomes a date the same way a pause does), or None
+    return date_field(person, "moving_on", "not moving")
+
+
+def moving_away(person, activity, day):
+    # why someone's move keeps them out of this activity on this day, or None: after the move
+    # they're gone; before it, only a one-time event can still seat them in the last 8 weeks
+    leaving = moving_date(person)
+    if leaving is None:
+        return None
+    if day >= leaving:
+        return "moved away " + leaving.isoformat()
+    if activity.get("once"):
+        return None
+    if (leaving - day).days <= MOVING_SOON_DAYS:
+        return "moving away " + leaving.isoformat()
     return None
 
 
@@ -204,6 +236,9 @@ def fit(person, activity, day, part):
     until = paused_until(person, day)
     if until is not None:
         return 0, "paused until " + until
+    moving = moving_away(person, activity, day)
+    if moving is not None:
+        return 0, moving
     if part not in person["calendar"].get(day.isoformat(), []):
         return 0, "busy"
     if cost_for(person, activity) not in BUDGET_OK[person["budget"]]:

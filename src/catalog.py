@@ -39,6 +39,10 @@ Each activity:
   team       -- for an event played in teams of a set size (a puzzle party in teams of four,
                 pickleball doubles): the group is sized to one full team, so no stranger is
                 added to fill it (Dec 1 review, Example #99). None means no set size.
+  once       -- a one-time event (a holiday concert, a tree lighting), not something a group keeps
+                coming back to. Someone moving away soon can still be seated at one until the
+                move; a recurring activity is where a lasting group forms, so it waits for the
+                neighbors who'll still be here (Dec 3 review, Example #114). False by default.
 
 SUNSET is roughly when it gets dark in Black Diamond in each month (local time, mid-month,
 in hours: 16.25 is 4:15pm). In December it's dark by about 4:15pm, so "doesn't drive after dark"
@@ -89,7 +93,7 @@ WEEKEND = [5, 6]
 
 
 def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=None, dropin=None, family=False, home=False,
-       format=TOGETHER, team=None):
+       format=TOGETHER, team=None, once=False):
     times = {}
     if fixed is not None:
         times = fixed
@@ -98,7 +102,8 @@ def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=
         window = dropin
     return {"id": id, "name": name, "neighborhood": NEIGHBORHOOD, "where": where, "tags": tags,
             "traits": traits, "days": days, "parts": parts, "months": months, "cost": cost, "outdoor": outdoor,
-            "fixed": times, "dropin": window, "family": family, "home": home, "format": format, "team": team}
+            "fixed": times, "dropin": window, "family": family, "home": home, "format": format, "team": team,
+            "once": once}
 
 
 ACTIVITIES = [

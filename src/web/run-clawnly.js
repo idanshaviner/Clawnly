@@ -103,6 +103,8 @@
     if (!has(a.days, weekday(iso)) || !has(a.parts, part)) return { score: 0, why: "not running then" };
     var until = pausedUntil(p, iso);
     if (until) return { score: 0, why: "paused until " + until };
+    var moving = movingAway(p, a, iso);
+    if (moving) return { score: 0, why: moving };
     if (!has(listOr(p.calendar[iso]), part)) return { score: 0, why: "busy" };
     if (!has(BUDGET_OK[p.budget], costFor(p, a))) return { score: 0, why: "over budget" };
     for (var i = 0; i < a.tags.length; i++) { if (has(p.dislikes, a.tags[i])) return { score: 0, why: "dislikes " + words(a.tags[i]) }; }
@@ -118,13 +120,13 @@
   // a full ISO date, or an ISO date-time whose date part we take: the same pattern as demand.PAUSE_PATTERN
   var PAUSE_PATTERN = /^([0-9]{4}-[0-9]{2}-[0-9]{2})(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?)?$/;
   var pauseWarned = {};
-  function pauseDate(p) {
-    // the ISO day someone's break ends, or null. A bad value ("January", "01/04/2027", a number) is
-    // no pause, warned once, so the two copies agree (demand.pause_date, Nov 24 review)
-    var until = p.paused_until;
-    if (until === undefined || until === null || until === "") return null;
-    if (typeof until === "string") {
-      var found = PAUSE_PATTERN.exec(until);
+  function dateField(p, field, meaning) {
+    // a profile date (paused_until, moving_on) as an ISO day, or null. A bad value ("January",
+    // "01/04/2027", a number) counts as not set, warned once, so the two copies agree (demand.date_field, Nov 24 review)
+    var value = p[field];
+    if (value === undefined || value === null || value === "") return null;
+    if (typeof value === "string") {
+      var found = PAUSE_PATTERN.exec(value);
       if (found) {
         var parts = found[1].split("-"), y = Number(parts[0]), m = Number(parts[1]), d = Number(parts[2]);
         var day = new Date(Date.UTC(y, m - 1, d));
@@ -132,11 +134,26 @@
         if (y >= 1 && day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d) return found[1];
       }
     }
-    var key = p.id + "|" + String(until);
+    var key = p.id + "|" + field + "|" + String(value);
     if (!pauseWarned[key]) {
       pauseWarned[key] = true;
-      if (typeof console !== "undefined") console.warn("ignoring bad paused_until " + JSON.stringify(until) + " for person " + p.id + ": treated as no pause");
+      if (typeof console !== "undefined") console.warn("ignoring bad " + field + " " + JSON.stringify(value) + " for person " + p.id + ": treated as " + meaning);
     }
+    return null;
+  }
+  function pauseDate(p) { return dateField(p, "paused_until", "no pause"); }
+  // Clawnly is for neighbors who'll still be here: within 8 weeks of a move, no recurring groups;
+  // a one-time event ("once") is still fine until the move (same as demand.moving_away, Dec 3 Example #114)
+  var MOVING_SOON_DAYS = 56;
+  function movingDate(p) { return dateField(p, "moving_on", "not moving"); }
+  function movingAway(p, a, iso) {
+    var leaving = movingDate(p);
+    if (!leaving) return null;
+    if (iso >= leaving) return "moved away " + leaving;
+    if (a.once) return null;
+    var x = iso.split("-"), y = leaving.split("-");
+    var days = (Date.UTC(Number(y[0]), Number(y[1]) - 1, Number(y[2])) - Date.UTC(Number(x[0]), Number(x[1]) - 1, Number(x[2]))) / 86400000;
+    if (days <= MOVING_SOON_DAYS) return "moving away " + leaving;
     return null;
   }
   function pausedUntil(p, iso) {
@@ -492,6 +509,8 @@
     if (sleepHours(p)) lines.push("Works nights and usually sleeps " + p.sleeps + ": a free slot then may still be sleep.");
     var until = pauseDate(p);
     if (until) lines.push("Asked for a break from plans until " + dayLabel(until) + ".");
+    var leaving = movingDate(p);
+    if (leaving) lines.push("Moving away on " + dayLabel(leaving) + ": a one-time outing is fine before then, not a group meant to keep meeting.");
     var days = Object.keys(p.calendar).sort(), week = [];
     for (var d = 0; d < days.length; d++) {
       var free = listOr(p.calendar[days[d]]), txt = "busy";
@@ -506,6 +525,9 @@
     var f = p.name.split(" ")[0], out = [];
     var until = pausedUntil(p, iso);
     if (until) out.push(f + " asked for a break from plans until " + dayLabel(until) + ".");
+    var moving = movingAway(p, a, iso);
+    if (moving && moving.indexOf("moved") === 0) out.push(f + " has moved away (on " + dayLabel(movingDate(p)) + ").");
+    else if (moving) out.push(f + " is moving away on " + dayLabel(movingDate(p)) + ", and this is a group meant to keep meeting.");
     if (!has(listOr(p.calendar[iso]), part)) out.push(f + " is busy that " + part + ".");
     var hours = parseHours(time), soft = wants(p, a);
     if (hours && has(p.avoid, "early_mornings") && hours[0] < 9 && !soft) out.push("It starts before 9am, and " + f + " avoids early mornings.");

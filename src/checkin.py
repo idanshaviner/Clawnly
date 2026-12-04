@@ -8,6 +8,14 @@ person (first answer wins) and never shown to the other person: the only thing
 anyone learns is a mutual yes ("would meet again" from everyone who met), which
 is logged so the admin can count it. Nobody is told who said no.
 
+A group of three or more where only some would meet again still has a second
+meetup in it (open Example #103, Dec 2: "it was fine" is not a yes, so only the
+two who said yes are booked together). Once everyone has answered, the people
+who met and said yes form the "again circle"; when it has at least two people,
+the admin log names them for a second meetup, and the admin tile counts it.
+Members' own check-in state is unchanged: nobody is shown the circle, so nobody
+can work out who didn't say yes (how the offer is worded is Review #24).
+
 Pure DB/clock logic, no AI calls -- app.py's routes are thin wrappers around
 state_for/answer.
 """
@@ -103,6 +111,38 @@ def is_mutual(match):
     return True
 
 
+def again_circle(match):
+    # once everyone invited has answered: the resident ids of those who met and would meet
+    # again, in check-in order, when there are at least two of them; else []. A lukewarm
+    # answer is stored as a no (would_meet_again False), so "it was fine" never joins.
+    checkins = db.list_checkins(match["id"])
+    if len(checkins) == 0 or len(checkins) < len(match["member_ids"]):
+        return []
+    ids = []
+    i = 0
+    while i < len(checkins):
+        if checkins[i]["met"] and checkins[i]["would_meet_again"] is True:
+            ids.append(checkins[i]["resident_id"])
+        i += 1
+    if len(ids) < 2:
+        return []
+    return ids
+
+
+def second_meetup_count(neighborhood_id):
+    # for the admin tile: meetups with at least two people who want another, the whole
+    # group (mutual) or part of it (an again circle)
+    ids = db.list_sealed_match_ids(neighborhood_id)
+    count = 0
+    i = 0
+    while i < len(ids):
+        match = db.get_match(ids[i])
+        if match is not None and len(again_circle(match)) >= 2:
+            count += 1
+        i += 1
+    return count
+
+
 def mutual_count(neighborhood_id):
     # for the admin tile: how many meetups ended with everyone wanting another
     ids = db.list_sealed_match_ids(neighborhood_id)
@@ -185,9 +225,19 @@ def answer(resident, match_id, met, would_meet_again):
 def _log_if_everyone_answered(match, neighborhood_id):
     if len(db.list_checkins(match["id"])) < len(match["member_ids"]):
         return
+    circle = again_circle(match)
     if is_mutual(match):
         text = ("Everyone on invitation #" + str(match["id"])
                 + " would meet again: offer a second meetup.")
+    elif len(circle) >= 2:
+        names = []
+        i = 0
+        while i < len(circle):
+            resident = db.get_resident(circle[i])
+            names.append(_first_name(resident) if resident is not None else "A neighbor")
+            i += 1
+        text = (str(len(circle)) + " of " + str(len(match["member_ids"])) + " on invitation #" + str(match["id"])
+                + " would meet again (" + ", ".join(names) + "): offer just them a second meetup.")
     else:
         text = "Everyone answered the check-in on invitation #" + str(match["id"]) + ": no second meetup."
     db.log_event(match["run_id"], "system", "system", text, None, neighborhood_id)

@@ -43,6 +43,12 @@ Each activity:
                 coming back to. Someone moving away soon can still be seated at one until the
                 move; a recurring activity is where a lasting group forms, so it waits for the
                 neighbors who'll still be here (Dec 3 review, Example #114). False by default.
+  min_age    -- the venue's legal age limit (a bar is 21+ in Washington): nobody younger gets a
+                seat, not even with a parent, the same hard limit as an avoid (Dec 4 review,
+                Example #119: a 20-year-old turned away at the door). None means all ages. It is
+                read from each venue's own listing, never guessed from a craft_beer tag: Big
+                Block's Black Diamond brewpub lists its events all-ages, while its Sammamish and
+                Carnation taprooms list theirs 21+ (bigblockbrewery.com/events, Dec 2026).
 
 SUNSET is roughly when it gets dark in Black Diamond in each month (local time, mid-month,
 in hours: 16.25 is 4:15pm). In December it's dark by about 4:15pm, so "doesn't drive after dark"
@@ -93,7 +99,7 @@ WEEKEND = [5, 6]
 
 
 def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=None, dropin=None, family=False, home=False,
-       format=TOGETHER, team=None, once=False):
+       format=TOGETHER, team=None, once=False, min_age=None):
     times = {}
     if fixed is not None:
         times = fixed
@@ -103,7 +109,7 @@ def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=
     return {"id": id, "name": name, "neighborhood": NEIGHBORHOOD, "where": where, "tags": tags,
             "traits": traits, "days": days, "parts": parts, "months": months, "cost": cost, "outdoor": outdoor,
             "fixed": times, "dropin": window, "family": family, "home": home, "format": format, "team": team,
-            "once": once}
+            "once": once, "min_age": min_age}
 
 
 ACTIVITIES = [
@@ -194,9 +200,11 @@ ACTIVITIES = [
        ["craft_beer"], [], [3, 4, 5, 6], ["afternoon", "evening"], ALL_YEAR, "low", False),
     _a("big-block", "Brewpub dinner at Big Block", "Big Block Brewery, Black Diamond",
        ["craft_beer", "dining"], ["spending_money"], [3, 4, 5, 6], ["evening"], ALL_YEAR, "mid", False),
-    _a("trivia", "Trivia night as one team", "a Black Diamond taproom",
+    # Team Trivia Wednesday at Farrelli's Maple Valley, 7-9pm, played in the bar, so 21+
+    # (farrellispizza.com/event-location/maple-valley-farrellis, Dec 2026; Dec 4 Example #119)
+    _a("trivia", "Trivia night as one team", "Farrelli's Pizza Maple Valley (in the bar)",
        ["trivia", "craft_beer"], ["loud_places", "competitive"], [2], ["evening"], ALL_YEAR, "low", False,
-       {"evening": "7pm-9pm"}),
+       {"evening": "7pm-9pm"}, min_age=21),
     _a("game-night", "Board game night", "a neighbor's table (the host rotates)",
        ["board_games", "cards"], [], [4, 5], ["evening"], ALL_YEAR, "free", False,
        None, None, False, True),
@@ -244,3 +252,11 @@ def get(activity_id):
             return ACTIVITIES[i]
         i += 1
     return None
+
+
+def age_limit(activity):
+    # the venue's legal minimum age (21 at a bar), or None for all ages (Dec 4 Example #119)
+    limit = activity.get("min_age")
+    if limit is None:
+        return None
+    return int(limit)

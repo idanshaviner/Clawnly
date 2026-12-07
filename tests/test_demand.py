@@ -395,3 +395,67 @@ def test_the_browser_copy_reads_a_move_the_same_way():
                                       datetime.date.fromisoformat(day))
         assert found[i] == expected, cases[i]
         i += 1
+
+
+def test_a_venue_age_limit_is_a_hard_rule_like_an_avoid():
+    # Dec 4 review (Example #119): Farrelli's Maple Valley plays trivia in the bar, which is 21+, so
+    # a 20-year-old trivia lover is turned away at the door; at 21 she's in. Code never seats her.
+    trivia = catalog.get("trivia")
+    wed = datetime.date(2026, 12, 9)
+    fan = person(likes=[{"tag": "trivia", "weight": 3}], calendar={wed.isoformat(): ["evening"]})
+    assert demand.fit(dict(fan, age=20), trivia, wed, "evening") == (0, "under 21 (the venue is 21+)")
+    assert demand.fit(dict(fan, age=21), trivia, wed, "evening") == (3, None)
+    # an all-ages activity has no limit, and a profile without an age isn't guessed at
+    assert demand.too_young(dict(fan, age=15), catalog.get("book-club")) is None
+    assert demand.too_young(fan, trivia) is None
+    # the limit comes from each venue's own listing, never from a craft_beer tag
+    limited = sorted(a["id"] for a in catalog.ACTIVITIES if catalog.age_limit(a) is not None)
+    assert limited == ["trivia"]
+    assert catalog.age_limit(catalog.get("big-block")) is None
+    assert catalog.age_limit(dict(trivia, min_age="18")) == 18
+
+
+def test_nobody_under_a_venue_limit_is_proposed_for_it():
+    people = population.generate(300, seed=7, start=SUNDAY)
+    wed = SUNDAY + datetime.timedelta(days=3)
+    young = 0
+    for p in people:
+        if p["age"] < 21:
+            young += 1
+            p["likes"] = [{"tag": "trivia", "weight": 3}]
+            p["calendar"][wed.isoformat()] = ["evening"]
+    assert young > 0
+    rooms = demand.break_room(people, catalog.ACTIVITIES, wed)
+    by_id = {p["id"]: p for p in people}
+    for r in rooms:
+        if r["activity"] == "trivia":
+            assert all(by_id[c["id"]]["age"] >= 21 for c in r["candidates"])
+    result = demand.propose_groups(people, catalog.ACTIVITIES, wed)
+    for g in result["groups"]:
+        if g["activity"] == "trivia":
+            assert all(by_id[m["id"]]["age"] >= 21 for m in g["members"])
+
+
+def test_the_browser_copy_reads_an_age_limit_the_same_way():
+    import json
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    here = os.path.dirname(os.path.abspath(__file__))
+    js = open(os.path.join(here, "..", "src", "web", "run-clawnly.js")).read()
+    start = js.index("  function ageLimit")
+    end = js.index("  var COST_LEVELS")
+    cases = [[20, 21], [21, 21], [17, 18], [40, None], [None, 21], [20, "21"]]
+    script = (js[start:end] + "\nvar cases = " + json.dumps(cases) + ";\n" +
+              "var out = []; for (var i = 0; i < cases.length; i++) {\n" +
+              "  out.push(tooYoung({ age: cases[i][0] }, { min_age: cases[i][1] })); }\n" +
+              "process.stdout.write(JSON.stringify(out));\n")
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    found = json.loads(done.stdout)
+    expected = [demand.too_young({"age": a}, {"min_age": m}) for a, m in cases]
+    assert found == expected
+    assert expected[0] == "under 21 (the venue is 21+)" and expected[1] is None

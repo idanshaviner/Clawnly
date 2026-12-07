@@ -105,6 +105,8 @@
     if (until) return { score: 0, why: "paused until " + until };
     var moving = movingAway(p, a, iso);
     if (moving) return { score: 0, why: moving };
+    var young = tooYoung(p, a);
+    if (young) return { score: 0, why: young };
     if (!has(listOr(p.calendar[iso]), part)) return { score: 0, why: "busy" };
     if (!has(BUDGET_OK[p.budget], costFor(p, a))) return { score: 0, why: "over budget" };
     for (var i = 0; i < a.tags.length; i++) { if (has(p.dislikes, a.tags[i])) return { score: 0, why: "dislikes " + words(a.tags[i]) }; }
@@ -162,6 +164,17 @@
     var until = pauseDate(p);
     if (!until || iso >= until) return null;
     return until;
+  }
+  // a venue's legal age limit (a bar is 21+) is a hard rule, like an avoid (same as demand.too_young, Dec 4 Example #119)
+  function ageLimit(a) {
+    if (a.min_age === undefined || a.min_age === null) return null;
+    return Number(a.min_age);
+  }
+  function tooYoung(p, a) {
+    var limit = ageLimit(a);
+    if (limit === null || p.age === undefined || p.age === null) return null;
+    if (Number(p.age) < limit) return "under " + limit + " (the venue is " + limit + "+)";
+    return null;
   }
   var COST_LEVELS = ["free", "low", "mid"];
   function costFor(p, a) {
@@ -341,6 +354,7 @@
       "- A room marked DROP-IN is a real event people wander through (a market, an open house): its hours are not a meeting time. Pick one meeting time inside them and name a meeting spot in every proposal, or people come and go without ever meeting.",
       "- A room marked AT A NEIGHBOR'S HOME happens at someone's house. Strangers meet first in public: name a public spot nearby (the Black Diamond Library, the Bakery) in the proposal, and leave the home for a group that has met and wants a second meetup.",
       "- TEAMS OF N: played in teams of N. Make the group one full team of N when that many keen people fit, so no stranger fills it.",
+      "- AGES N+: the venue's legal age limit; code keeps anyone younger out. No kids along.",
       "- AFTER DARK, ENDS AFTER DARK and DARK BY say when it gets dark that day: check it against what each person told their agent (no driving after dark), and pick an earlier time or have their agent ask first. COLD AND WET OUTSIDE: say so in every proposal.",
       "- Name up to 2 alternates per group from the same break room, in case someone declines.",
       "- Write a short, personal proposal to each member's agent: what, when, where, how many others, and why it fits this person. Don't name the other people yet.",
@@ -369,6 +383,8 @@
       if (a.home) header += ", AT A NEIGHBOR'S HOME (strangers meet first in public: for a first meetup name a public spot nearby, like the Black Diamond Library or Bakery, and save the home for a group that has met)";
       var team = teamSize(a);
       if (team !== null) header += ", " + teamNote(team);
+      var limit = ageLimit(a);
+      if (limit !== null) header += ", AGES " + limit + "+ (legal limit)";
       var dark = darkNote(a, s.part, iso);
       if (dark) header += ", " + dark;
       lines.push("", header + " (" + s.candidates.length + " in the room)");
@@ -528,6 +544,7 @@
     var moving = movingAway(p, a, iso);
     if (moving && moving.indexOf("moved") === 0) out.push(f + " has moved away (on " + dayLabel(movingDate(p)) + ").");
     else if (moving) out.push(f + " is moving away on " + dayLabel(movingDate(p)) + ", and this is a group meant to keep meeting.");
+    if (tooYoung(p, a)) out.push(f + " is " + p.age + ", and it's " + ageLimit(a) + " and over (the venue's legal limit).");
     if (!has(listOr(p.calendar[iso]), part)) out.push(f + " is busy that " + part + ".");
     var hours = parseHours(time), soft = wants(p, a);
     if (hours && has(p.avoid, "early_mornings") && hours[0] < 9 && !soft) out.push("It starts before 9am, and " + f + " avoids early mornings.");

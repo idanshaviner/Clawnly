@@ -198,6 +198,7 @@ def _plan_system(day, max_groups):
         "- A room marked DROP-IN is a real event people wander through (a market, an open house): its hours are not a meeting time. Pick one meeting time inside them and name a meeting spot in every proposal, or people come and go without ever meeting.",
         "- A room marked AT A NEIGHBOR'S HOME happens at someone's house. Strangers meet first in public: name a public spot nearby (the Black Diamond Library, the Bakery) in the proposal, and leave the home for a group that has met and wants a second meetup.",
         "- TEAMS OF N: played in teams of N. Make the group one full team of N when that many keen people fit, so no stranger fills it.",
+        "- AGES N+: the venue's legal age limit; code keeps anyone younger out. No kids along.",
         "- AFTER DARK, ENDS AFTER DARK and DARK BY say when it gets dark that day: check it against what each person told their agent (no driving after dark), and pick an earlier time or have their agent ask first. COLD AND WET OUTSIDE: say so in every proposal.",
         "- About " + str(WEEKLY_INVITES) + " invites a week each (see invites this week): no invite beats a lukewarm one; first in line next week.",
         "- Name up to 2 alternates per group from the same break room, in case someone declines.",
@@ -271,6 +272,9 @@ def _plan_payload(rooms, people, plans=None, day=None, invites=None):
         team = catalog.team_size(a)
         if team is not None:
             header = header + ", " + team_note(team)
+        limit = catalog.age_limit(a)
+        if limit is not None:
+            header = header + ", " + age_note(limit)
         dark = dark_note(a, room["part"], day)
         if dark is not None:
             header = header + ", " + dark
@@ -320,6 +324,11 @@ def team_note(team):
     if team <= FIRST_MEETUP_MAX:
         return "TEAMS OF " + str(team)
     return "TEAMS OF " + str(team) + " (bigger than a first meetup: say the team is filled from outside the group)"
+
+
+def age_note(limit):
+    # a venue's legal age limit: code already keeps anyone younger out of the room (Example #119)
+    return "AGES " + str(limit) + "+ (legal limit)"
 
 
 def fixed_time(activity, part):
@@ -528,6 +537,10 @@ def conflicts(person, activity, part, time_text, day):
             out.append(first + " has moved away (on " + leaving + ").")
         else:
             out.append(first + " is moving away on " + leaving + ", and this is a group meant to keep meeting.")
+    if demand.too_young(person, activity) is not None:
+        # a 21+ bar turns a 20-year-old away at the door (Dec 4 Example #119)
+        limit = str(catalog.age_limit(activity))
+        out.append(first + " is " + str(person["age"]) + ", and it's " + limit + " and over (the venue's legal limit).")
     if part not in person["calendar"].get(day.isoformat(), []):
         out.append(first + " is busy that " + part + ".")
     hours = parse_hours(time_text)

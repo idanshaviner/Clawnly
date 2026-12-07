@@ -1532,3 +1532,29 @@ def test_the_browser_copy_checks_a_move_too():
     js = open("src/web/run-clawnly.js").read()
     assert "var moving = movingAway(p, a, iso);" in js and "if (moving) return { score: 0, why: moving };" in js
     assert "is moving away on" in js and "Moving away on" in js
+
+
+def test_a_venue_age_limit_reaches_the_planner_and_code_refuses_a_yes_under_it():
+    # Dec 4 review (Example #119): at 20, T5 is turned away at a 21+ bar, so the room says AGES 21+,
+    # the planner is told what it means, and code refuses her yes; at 24 she's fine
+    trivia = catalog.get("trivia")
+    day = datetime.date(2026, 12, 9)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", kids_at_home=False, age=20,
+                  likes=[{"tag": "trivia", "weight": 3}])
+    person["calendar"] = {day.isoformat(): ["evening"]}
+    found = matchmaker.conflicts(person, trivia, "evening", "7pm-9pm", day)
+    assert any("is 20, and it's 21 and over" in c for c in found)
+    assert not any("21 and over" in c for c in matchmaker.conflicts(dict(person, age=24), trivia, "evening", "7pm-9pm", day))
+    room = {"activity": "trivia", "part": "evening",
+            "candidates": [{"id": "a", "score": 3}, {"id": "b", "score": 3}]}
+    people = {"a": dict(person, id="a", age=24), "b": dict(person, id="b", name="Bea B.", age=26)}
+    assert "AGES 21+" in matchmaker._plan_payload([room], people)
+    assert "AGES N+" in matchmaker._plan_system(day, 5)
+    book = {"activity": "book-club", "part": "evening", "candidates": room["candidates"]}
+    assert "AGES" not in matchmaker._plan_payload([book], people)
+
+
+def test_the_browser_copy_checks_an_age_limit_too():
+    js = open("src/web/run-clawnly.js").read()
+    assert "var young = tooYoung(p, a);" in js and "if (young) return { score: 0, why: young };" in js
+    assert "and over (the venue's legal limit)." in js and "AGES N+" in js and "\", AGES \" + limit + \"+" in js

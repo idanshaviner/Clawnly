@@ -141,6 +141,17 @@ def moving_away(person, activity, day):
     return None
 
 
+def too_young(person, activity):
+    # a venue's legal age limit is a hard rule, like an avoid: at 20, someone is turned away at a
+    # 21+ bar however much they love trivia (Dec 4 review, Example #119). None when they can go in.
+    limit = catalog.age_limit(activity)
+    if limit is None or person.get("age") is None:
+        return None
+    if int(person["age"]) < limit:
+        return "under " + str(limit) + " (the venue is " + str(limit) + "+)"
+    return None
+
+
 MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
           "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 # a month only counts after a word that sets an end ("until", "through", "after", "end of"), so
@@ -239,6 +250,9 @@ def fit(person, activity, day, part):
     moving = moving_away(person, activity, day)
     if moving is not None:
         return 0, moving
+    young = too_young(person, activity)
+    if young is not None:
+        return 0, young
     if part not in person["calendar"].get(day.isoformat(), []):
         return 0, "busy"
     if cost_for(person, activity) not in BUDGET_OK[person["budget"]]:

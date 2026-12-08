@@ -24,6 +24,9 @@ A person is what they'd tell their own bot:
                why is private; code only keeps the pair out of one group (matchmaker.kept_apart)
   moving_on -- optional: the day they're moving away (ISO date). Within about 8 weeks of it
                they're kept out of recurring groups, and after it out of everything (Dec 3 Example #114)
+  silent_no_shows -- optional: meetups they said yes to and skipped without a word since they last
+               answered their agent's check-in. Until they answer, they're alternates, never members
+               (Dec 7 Example #125)
   brief     -- the same thing in plain words, as they'd say it to their bot
 """
 

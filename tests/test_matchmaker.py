@@ -1558,3 +1558,26 @@ def test_the_browser_copy_checks_an_age_limit_too():
     js = open("src/web/run-clawnly.js").read()
     assert "var young = tooYoung(p, a);" in js and "if (young) return { score: 0, why: young };" in js
     assert "and over (the venue's legal limit)." in js and "AGES N+" in js and "\", AGES \" + limit + \"+" in js
+
+
+def test_a_silent_no_show_is_listed_and_kept_as_an_alternate():
+    # Dec 7 review (Example #125): until a no-show answers their agent's check-in, the plan lists
+    # them apart from the mild, and check_plan turns a member slot for them into an alternate
+    people = town()
+    index = {p["id"]: p for p in people}
+    rooms = rooms_for(people)
+    room = [r for r in rooms if len(strong_ids(r, index)) >= 3][0]
+    strong = strong_ids(room, index)[:3]
+    index[strong[2]]["silent_no_shows"] = 2
+    assert strong_ids(room, index)[:2] == strong[:2] and strong[2] not in strong_ids(room, index)
+    payload = matchmaker._plan_payload(rooms, index)
+    block = payload.split("[" + room["activity"] + " | " + room["part"] + "]")[1].split("\n[")[0]
+    held = [line for line in block.splitlines() if line.startswith("  " + matchmaker.NO_SHOW_NOTE + ": ")]
+    assert len(held) == 1 and strong[2] in held[0].split(": ")[1].split()
+    mild = [line for line in block.splitlines() if line.startswith("  mild, alternates only: ")]
+    assert all(strong[2] not in line.split() for line in mild)
+    raw = {"groups": [{"activity": room["activity"], "part": room["part"], "members": strong, "alternates": []}]}
+    groups, rejected = matchmaker.check_plan(raw, rooms, 5, index)
+    assert [m["id"] for m in groups[0]["members"]] == strong[:2]
+    assert strong[2] in groups[0]["alternates"]
+    assert any(index[strong[2]]["name"] + " skipped a meetup without a word" in r for r in rejected)

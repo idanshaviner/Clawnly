@@ -141,6 +141,21 @@ def moving_away(person, activity, day):
     return None
 
 
+def no_show_hold(person):
+    # a silent no-show is a signal, like a no: not a strike, not a yes either (Dec 7 Example #125).
+    # silent_no_shows counts meetups they said yes to and skipped without a word since they last
+    # answered their agent's check-in ("Still up for meetups? Did something get in the way?").
+    # Until they answer, they can be an alternate but never a member, so nobody gets stood up.
+    # None when they've shown up (or never been asked).
+    try:
+        n = int(person.get("silent_no_shows") or 0)
+    except (TypeError, ValueError):
+        return None
+    if n <= 0:
+        return None
+    return "skipped " + str(n) + (" meetup" if n == 1 else " meetups") + " without a word, waiting on their check-in"
+
+
 def too_young(person, activity):
     # a venue's legal age limit is a hard rule, like an avoid: at 20, someone is turned away at a
     # 21+ bar however much they love trivia (Dec 4 review, Example #119). None when they can go in.
@@ -324,6 +339,7 @@ def _slot_strength(slot):
 def propose_groups(people, activities, day):
     # greedy: strongest slots first, each person placed at most once per day
     slots = break_room(people, activities, day)
+    people_by_id = {p["id"]: p for p in people}
     slots.sort(key=lambda s: (-_slot_strength(s), s["activity"], s["part"]))
     placed = {}
     groups = []
@@ -336,7 +352,8 @@ def propose_groups(people, activities, day):
         # one full team for an event played in teams (Example #99), else GROUP_MAX
         while j < len(slot["candidates"]) and len(members) < catalog.group_max(activity):
             candidate = slot["candidates"][j]
-            if candidate["id"] not in placed:
+            # someone holding after a silent no-show is never a member (Example #125)
+            if candidate["id"] not in placed and no_show_hold(people_by_id[candidate["id"]]) is None:
                 members.append(candidate)
             j += 1
         if len(members) >= catalog.GROUP_MIN:

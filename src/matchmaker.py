@@ -64,6 +64,9 @@ POOL_PER_GROUP = 4
 # examples). Read on every run, so a newly kept example counts from the next run on. The browser
 # page gets the same text through run_clawnly.page_html, so the two copies can't drift.
 SKILL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "matchmaker_skill.md")
+# a silent no-show is a signal, like a no (Dec 7 Example #125): until they answer their agent's
+# check-in they're listed apart from the mild, as alternates only (demand.no_show_hold)
+NO_SHOW_NOTE = "silent no-show, alternates only"
 # round 1 asks the plan; rounds 2 and 3 replace whoever said no
 LAST_ROUND = 3
 # strangers meeting for the first time need a small group so everyone actually talks: a plan's
@@ -219,7 +222,7 @@ def split_room(room, people):
     i = 0
     while i < len(room["candidates"]):
         c = room["candidates"][i]
-        if keenness(people[c["id"]], activity) >= STRONG:
+        if keenness(people[c["id"]], activity) >= STRONG and demand.no_show_hold(people[c["id"]]) is None:
             strong.append(c)
         else:
             mild.append(c)
@@ -298,11 +301,18 @@ def _plan_payload(rooms, people, plans=None, day=None, invites=None):
             lines.append("  also: " + " ".join(rest))
         if len(mild) > 0:
             ids = []
+            held = []
             j = 0
             while j < len(mild):
-                ids.append(mild[j]["id"])
+                if demand.no_show_hold(people[mild[j]["id"]]) is None:
+                    ids.append(mild[j]["id"])
+                else:
+                    held.append(mild[j]["id"])
                 j += 1
-            lines.append("  mild, alternates only: " + " ".join(ids))
+            if len(ids) > 0:
+                lines.append("  mild, alternates only: " + " ".join(ids))
+            if len(held) > 0:
+                lines.append("  " + NO_SHOW_NOTE + ": " + " ".join(held))
     lines.append("")
     lines.append("PEOPLE:")
     k = 0
@@ -856,7 +866,7 @@ def _fill_pools(groups, rooms, people, day):
             c += 1
             if pid in asked or pid in group["alternates"]:
                 continue
-            if keenness(people[pid], activity) < STRONG:
+            if keenness(people[pid], activity) < STRONG or demand.no_show_hold(people[pid]) is not None:
                 continue
             if len(conflicts(people[pid], activity, group["part"], group["time"], day)) > 0:
                 continue
@@ -1090,6 +1100,11 @@ def check_plan(raw, rooms, max_groups, people):
             if keenness(people[pid], activity) < STRONG:
                 mild.append(pid)
                 rejected.append(people[pid]["name"] + " is only up for " + activity["name"] + ": an alternate, not a member")
+                continue
+            if demand.no_show_hold(people[pid]) is not None:
+                # skipped a meetup without a word: an alternate until they answer their check-in (Example #125)
+                mild.append(pid)
+                rejected.append(people[pid]["name"] + " skipped a meetup without a word: an alternate until they answer their agent")
                 continue
             members.append(pid)
         if len(members) < 2:

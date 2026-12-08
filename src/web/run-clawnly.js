@@ -397,10 +397,12 @@
           if (!seen[c.id]) { seen[c.id] = true; listed.push(c.id); }
         } else rest.push(c.id);
       }
-      for (var q = 0; q < split.mild.length; q++) mild.push(split.mild[q].id);
+      var held = [];
+      for (var q = 0; q < split.mild.length; q++) { if (noShowHold(PEOPLE[split.mild[q].id])) held.push(split.mild[q].id); else mild.push(split.mild[q].id); }
       lines.push("  keenest: " + top.join("; "));
       if (rest.length > 0) lines.push("  also: " + rest.join(" "));
       if (mild.length > 0) lines.push("  mild, alternates only: " + mild.join(" "));
+      if (held.length > 0) lines.push("  " + NO_SHOW_NOTE + ": " + held.join(" "));
     }
     lines.push("", "PEOPLE:");
     for (var k = 0; k < listed.length; k++) lines.push(personLine(listed[k]));
@@ -426,12 +428,19 @@
     }
     return out.join(", ");
   }
+  // a silent no-show holds someone as an alternate until they answer their check-in (same as demand.no_show_hold, Dec 7 Example #125)
+  var NO_SHOW_NOTE = "silent no-show, alternates only";
+  function noShowHold(p) {
+    var n = parseInt(p.silent_no_shows || 0, 10);
+    if (!(n > 0)) return null;
+    return "skipped " + n + (n === 1 ? " meetup" : " meetups") + " without a word, waiting on their check-in";
+  }
   function splitRoom(slot) {
     // the room's candidates who can be members, and the ones who can only be alternates
     var a = ACTS[slot.activity], strong = [], mild = [];
     for (var i = 0; i < slot.candidates.length; i++) {
       var c = slot.candidates[i];
-      if (keenness(PEOPLE[c.id], a) >= STRONG) strong.push(c); else mild.push(c);
+      if (keenness(PEOPLE[c.id], a) >= STRONG && !noShowHold(PEOPLE[c.id])) strong.push(c); else mild.push(c);
     }
     return { strong: strong, mild: mild };
   }
@@ -705,6 +714,7 @@
         var clash = apartFrom(id, members);
         if (clash) { rejected.push(nameOf(id) + " isn't grouped with " + nameOf(clash) + " (kept apart, for a reason that stays private)"); continue; }
         if (keenness(PEOPLE[id], ACTS[slot.activity]) < STRONG) { mild.push(id); rejected.push(nameOf(id) + " is only up for " + ACTS[slot.activity].name + ": an alternate, not a member"); continue; }
+        if (noShowHold(PEOPLE[id])) { mild.push(id); rejected.push(nameOf(id) + " skipped a meetup without a word: an alternate until they answer their agent"); continue; }
         members.push(id);
       }
       if (members.length < DATA.groupMin) { rejected.push(ACTS[slot.activity].name + ": fewer than " + DATA.groupMin + " valid people"); continue; }
@@ -806,7 +816,7 @@
       for (var c = 0; c < slot.candidates.length && grp.pool.length < POOL_PER_GROUP; c++) {
         var pid = slot.candidates[c].id;
         if (asked[pid] || has(grp.alternates, pid)) continue;
-        if (keenness(PEOPLE[pid], a) < STRONG) continue;
+        if (keenness(PEOPLE[pid], a) < STRONG || noShowHold(PEOPLE[pid])) continue;
         if (conflicts(PEOPLE[pid], a, grp.part, grp.time, state.run.day).length > 0) continue;
         if (apartFrom(pid, grp.members.map(function (x) { return x.id; }))) continue;
         grp.pool.push(pid);

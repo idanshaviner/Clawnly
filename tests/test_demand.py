@@ -459,3 +459,48 @@ def test_the_browser_copy_reads_an_age_limit_the_same_way():
     expected = [demand.too_young({"age": a}, {"min_age": m}) for a, m in cases]
     assert found == expected
     assert expected[0] == "under 21 (the venue is 21+)" and expected[1] is None
+
+
+def test_a_silent_no_show_is_an_alternate_until_they_answer():
+    # Dec 7 review (Example #125): M6 said yes to two November meetups and skipped both without a
+    # word. Not a strike, not a yes: he stays in the room (he can be an alternate) but code never
+    # seats him as a member, so the two who show up aren't stood up. Answering clears it.
+    assert demand.no_show_hold(person()) is None
+    assert demand.no_show_hold(person(silent_no_shows=0)) is None
+    assert demand.no_show_hold(person(silent_no_shows=2)) == "skipped 2 meetups without a word, waiting on their check-in"
+    assert demand.no_show_hold(person(silent_no_shows=1)) == "skipped 1 meetup without a word, waiting on their check-in"
+    assert demand.no_show_hold(person(silent_no_shows="soon")) is None
+    kayak = catalog.get("sawyer-paddle")
+    fans = [person(id="m6", silent_no_shows=2), person(id="n6"), person(id="o6"), person(id="p6")]
+    room = [r for r in demand.break_room(fans, [kayak], SUNDAY) if r["part"] == "afternoon"][0]
+    assert "m6" in [c["id"] for c in room["candidates"]]
+    result = demand.propose_groups(fans, [kayak], SUNDAY)
+    seated = [m["id"] for g in result["groups"] for m in g["members"]]
+    assert "m6" not in seated and "m6" in result["unplaced"]
+    assert sorted(seated) == ["n6", "o6", "p6"]
+    # once he answers his agent's check-in, the count goes back to 0 and he's a member again
+    fans[0]["silent_no_shows"] = 0
+    result = demand.propose_groups(fans, [kayak], SUNDAY)
+    assert "m6" in [m["id"] for g in result["groups"] for m in g["members"]]
+
+
+def test_the_browser_copy_holds_a_silent_no_show_the_same_way():
+    import json
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    here = os.path.dirname(os.path.abspath(__file__))
+    js = open(os.path.join(here, "..", "src", "web", "run-clawnly.js")).read()
+    start = js.index("  function noShowHold")
+    end = js.index("  function splitRoom")
+    cases = [0, 1, 2, None, "3", "x"]
+    script = (js[start:end] + "\nvar cases = " + json.dumps(cases) + ";\n" +
+              "var out = []; for (var i = 0; i < cases.length; i++) {\n" +
+              "  out.push(noShowHold({ silent_no_shows: cases[i] })); }\n" +
+              "process.stdout.write(JSON.stringify(out));\n")
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) == [demand.no_show_hold({"silent_no_shows": c}) for c in cases]

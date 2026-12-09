@@ -167,6 +167,32 @@ def too_young(person, activity):
     return None
 
 
+def mid_series(person, activity, day):
+    # a class that builds week to week is joined on a session's first night: three beginners sent
+    # to week 5 of 6 feel lost, not welcome (Dec 7 review, Example #122). None when they can come:
+    # it isn't a series, it's a first night, or they're already taking this session (in_series).
+    runs = catalog.sessions(activity)
+    if not runs:
+        return None
+    nxt = None
+    i = 0
+    while i < len(runs):
+        first, last = runs[i]
+        if first <= day <= last:
+            if day == first or activity.get("id") in (person.get("in_series") or []):
+                return None
+            later = [r[0] for r in runs if r[0] > day]
+            if later:
+                return "mid-session (started " + first.isoformat() + "), next starts " + later[0].isoformat()
+            return "mid-session (started " + first.isoformat() + "), no next session listed"
+        if first > day and nxt is None:
+            nxt = first
+        i += 1
+    if nxt is not None:
+        return "between sessions, next starts " + nxt.isoformat()
+    return "no session listed"
+
+
 MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
           "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 # a month only counts after a word that sets an end ("until", "through", "after", "end of"), so
@@ -268,6 +294,9 @@ def fit(person, activity, day, part):
     young = too_young(person, activity)
     if young is not None:
         return 0, young
+    joining = mid_series(person, activity, day)
+    if joining is not None:
+        return 0, joining
     if part not in person["calendar"].get(day.isoformat(), []):
         return 0, "busy"
     if cost_for(person, activity) not in BUDGET_OK[person["budget"]]:

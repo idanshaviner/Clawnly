@@ -1581,3 +1581,24 @@ def test_a_silent_no_show_is_listed_and_kept_as_an_alternate():
     assert [m["id"] for m in groups[0]["members"]] == strong[:2]
     assert strong[2] in groups[0]["alternates"]
     assert any(index[strong[2]]["name"] + " skipped a meetup without a word" in r for r in rejected)
+
+
+def test_code_refuses_a_yes_to_week_five_of_a_beginner_class():
+    # Dec 7 review (Example #122): a class that builds week to week is joined on its first night
+    dance = dict(catalog.get("book-club"), id="line-dance", series=[["2026-11-04", "2026-12-16"], ["2027-01-06", "2027-02-10"]])
+    day = datetime.date(2026, 12, 9)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", kids_at_home=False, age=45,
+                  likes=[{"tag": t, "weight": 3} for t in dance["tags"]])
+    person["calendar"] = {day.isoformat(): ["evening"], "2027-01-06": ["evening"]}
+    found = matchmaker.conflicts(person, dance, "evening", "7:15pm-8:30pm", day)
+    assert any("would join a class that builds week to week mid-session (started 2026-11-04), next starts 2027-01-06" in c for c in found)
+    later = matchmaker.conflicts(person, dance, "evening", "7:15pm-8:30pm", datetime.date(2027, 1, 6))
+    assert not any("week to week" in c for c in later)
+    enrolled = matchmaker.conflicts(dict(person, in_series=["line-dance"]), dance, "evening", "7:15pm-8:30pm", day)
+    assert not any("week to week" in c for c in enrolled)
+
+
+def test_the_browser_copy_refuses_a_mid_session_yes_too():
+    js = open("src/web/run-clawnly.js").read()
+    assert "var joining = midSeries(p, a, iso);" in js and "if (joining) return { score: 0, why: joining };" in js
+    assert "would join a class that builds week to week \" + joining + \"; new people start on a first night." in js

@@ -504,3 +504,74 @@ def test_the_browser_copy_holds_a_silent_no_show_the_same_way():
               "process.stdout.write(JSON.stringify(out));\n")
     done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
     assert json.loads(done.stdout) == [demand.no_show_hold({"silent_no_shows": c}) for c in cases]
+
+
+def _line_dance():
+    # Example #122: Beginner Line Dance Lessons at The Danish Hall, Enumclaw, Wednesdays 7:15pm,
+    # a 6-week session Nov 4 - Dec 16; the next session's dates here are made up for the test
+    wed = [2]
+    return {"id": "line-dance", "name": "Beginner line dance lessons", "tags": ["crafts"], "traits": [],
+            "days": wed, "parts": ["evening"], "months": catalog.ALL_YEAR, "cost": "free", "outdoor": False,
+            "fixed": {"evening": "7:15pm-8:30pm"}, "dropin": {}, "family": False, "home": False,
+            "format": "together", "team": None, "once": False, "min_age": None,
+            "series": [["2027-01-06", "2027-02-10"], ["2026-11-04", "2026-12-16"]]}
+
+
+def test_a_class_that_builds_week_to_week_is_joined_on_its_first_night(monkeypatch):
+    # Dec 7 review (Example #122): three neighbors who've never line danced are sent to week 5 of 6,
+    # where everyone else knows the dances. Code holds new people for a session's first night.
+    dance = _line_dance()
+    first, week5 = datetime.date(2026, 11, 4), datetime.date(2026, 12, 9)
+    nxt, gap = datetime.date(2027, 1, 6), datetime.date(2026, 12, 30)
+    assert [s[0].isoformat() for s in catalog.sessions(dance)] == ["2026-11-04", "2027-01-06"]
+    newbie = person(likes=[{"tag": "crafts", "weight": 3}],
+                    calendar={d.isoformat(): ["evening"] for d in (first, week5, nxt, gap)})
+    assert demand.fit(newbie, dance, first, "evening") == (3, None)
+    assert demand.fit(newbie, dance, week5, "evening") == (0, "mid-session (started 2026-11-04), next starts 2027-01-06")
+    assert demand.fit(newbie, dance, gap, "evening") == (0, "between sessions, next starts 2027-01-06")
+    assert demand.fit(newbie, dance, nxt, "evening") == (3, None)
+    # someone already taking this session can still be seated any week
+    assert demand.fit(dict(newbie, in_series=["line-dance"]), dance, week5, "evening") == (3, None)
+    # the last session's middle has no next first night; after the last session nothing runs
+    assert demand.mid_series(newbie, dance, datetime.date(2027, 1, 20)) == "mid-session (started 2027-01-06), no next session listed"
+    assert demand.mid_series(newbie, dance, datetime.date(2027, 3, 3)) == "no session listed"
+    # not a series, or an unreadable one, changes nothing
+    assert demand.mid_series(newbie, dict(dance, series=None), week5) is None
+    assert catalog.sessions(dict(dance, series=[["soon", "later"], ["2026-12-20", "2026-12-01"]])) == []
+    assert all(not catalog.sessions(a) for a in catalog.ACTIVITIES)
+    # a break room on week 5 has nobody new in it, so no group is proposed
+    monkeypatch.setattr(catalog, "ACTIVITIES", catalog.ACTIVITIES + [dance])
+    people = [dict(newbie, id="c6"), dict(newbie, id="d6"), dict(newbie, id="e6")]
+    assert demand.propose_groups(people, [dance], week5)["groups"] == []
+    assert len(demand.propose_groups(people, [dance], nxt)["groups"]) == 1
+
+
+def test_the_browser_copy_holds_beginners_for_a_first_night_the_same_way():
+    import json
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    here = os.path.dirname(os.path.abspath(__file__))
+    js = open(os.path.join(here, "..", "src", "web", "run-clawnly.js")).read()
+    start = js.index("  var ISO_DAY")
+    end = js.index("  var COST_LEVELS")
+    dance = _line_dance()
+    odd = [["soon", "later"], ["2026-12-20", "2026-12-01"], ["2026-11-04"], None, ["2026-12-01", "2026-12-31"]]
+    cases = [[[], "2026-11-04", dance["series"]], [[], "2026-12-09", dance["series"]],
+             [["line-dance"], "2026-12-09", dance["series"]], [[], "2026-12-30", dance["series"]],
+             [[], "2027-01-20", dance["series"]], [[], "2027-03-03", dance["series"]],
+             [[], "2026-12-09", None], [[], "2026-12-09", odd], [[], "2026-12-01", odd]]
+    script = ("function has(list, item) { return list.indexOf(item) !== -1; }\n" + js[start:end] +
+              "\nvar cases = " + json.dumps(cases) + ";\n" +
+              "var out = []; for (var i = 0; i < cases.length; i++) {\n" +
+              "  out.push(midSeries({ in_series: cases[i][0] }, { id: 'line-dance', series: cases[i][2] }, cases[i][1])); }\n" +
+              "process.stdout.write(JSON.stringify(out));\n")
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    expected = [demand.mid_series({"in_series": c[0]}, {"id": "line-dance", "series": c[2]},
+                                  datetime.date.fromisoformat(c[1])) for c in cases]
+    assert json.loads(done.stdout) == expected
+    assert expected[0] is None and expected[1].startswith("mid-session") and expected[2] is None

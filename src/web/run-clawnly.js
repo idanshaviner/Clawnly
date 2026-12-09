@@ -107,6 +107,8 @@
     if (moving) return { score: 0, why: moving };
     var young = tooYoung(p, a);
     if (young) return { score: 0, why: young };
+    var joining = midSeries(p, a, iso);
+    if (joining) return { score: 0, why: joining };
     if (!has(listOr(p.calendar[iso]), part)) return { score: 0, why: "busy" };
     if (!has(BUDGET_OK[p.budget], costFor(p, a))) return { score: 0, why: "over budget" };
     for (var i = 0; i < a.tags.length; i++) { if (has(p.dislikes, a.tags[i])) return { score: 0, why: "dislikes " + words(a.tags[i]) }; }
@@ -175,6 +177,37 @@
     if (limit === null || p.age === undefined || p.age === null) return null;
     if (Number(p.age) < limit) return "under " + limit + " (the venue is " + limit + "+)";
     return null;
+  }
+  // a class that builds week to week is joined on a session's first night (same as demand.mid_series, Dec 7 Example #122)
+  var ISO_DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+  function sessions(a) {
+    var raw = a.series || [], out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var pair = raw[i];
+      if (!pair || pair.length < 2) continue;
+      var first = String(pair[0]), last = String(pair[1]);
+      if (!ISO_DAY.test(first) || !ISO_DAY.test(last) || isNaN(Date.parse(first)) || isNaN(Date.parse(last))) continue;
+      if (last >= first) out.push([first, last]);
+    }
+    out.sort(function (x, y) { return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0); });
+    return out;
+  }
+  function midSeries(p, a, iso) {
+    var runs = sessions(a), next = null;
+    if (runs.length === 0) return null;
+    for (var i = 0; i < runs.length; i++) {
+      var first = runs[i][0], last = runs[i][1];
+      if (first <= iso && iso <= last) {
+        if (iso === first || has(p.in_series || [], a.id)) return null;
+        for (var j = 0; j < runs.length; j++) {
+          if (runs[j][0] > iso) return "mid-session (started " + first + "), next starts " + runs[j][0];
+        }
+        return "mid-session (started " + first + "), no next session listed";
+      }
+      if (first > iso && next === null) next = first;
+    }
+    if (next !== null) return "between sessions, next starts " + next;
+    return "no session listed";
   }
   var COST_LEVELS = ["free", "low", "mid"];
   function costFor(p, a) {
@@ -554,6 +587,8 @@
     if (moving && moving.indexOf("moved") === 0) out.push(f + " has moved away (on " + dayLabel(movingDate(p)) + ").");
     else if (moving) out.push(f + " is moving away on " + dayLabel(movingDate(p)) + ", and this is a group meant to keep meeting.");
     if (tooYoung(p, a)) out.push(f + " is " + p.age + ", and it's " + ageLimit(a) + " and over (the venue's legal limit).");
+    var joining = midSeries(p, a, iso);
+    if (joining) out.push(f + " would join a class that builds week to week " + joining + "; new people start on a first night.");
     if (!has(listOr(p.calendar[iso]), part)) out.push(f + " is busy that " + part + ".");
     var hours = parseHours(time), soft = wants(p, a);
     if (hours && has(p.avoid, "early_mornings") && hours[0] < 9 && !soft) out.push("It starts before 9am, and " + f + " avoids early mornings.");

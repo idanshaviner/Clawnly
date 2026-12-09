@@ -551,6 +551,10 @@ def conflicts(person, activity, part, time_text, day):
         # a 21+ bar turns a 20-year-old away at the door (Dec 4 Example #119)
         limit = str(catalog.age_limit(activity))
         out.append(first + " is " + str(person["age"]) + ", and it's " + limit + " and over (the venue's legal limit).")
+    joining = demand.mid_series(person, activity, day)
+    if joining is not None:
+        # a class that builds week to week is joined on its first night (Dec 7 Example #122)
+        out.append(first + " would join a class that builds week to week " + joining + "; new people start on a first night.")
     if part not in person["calendar"].get(day.isoformat(), []):
         out.append(first + " is busy that " + part + ".")
     hours = parse_hours(time_text)

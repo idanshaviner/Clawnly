@@ -49,6 +49,12 @@ Each activity:
                 read from each venue's own listing, never guessed from a craft_beer tag: Big
                 Block's Black Diamond brewpub lists its events all-ages, while its Sammamish and
                 Carnation taprooms list theirs 21+ (bigblockbrewery.com/events, Dec 2026).
+  series     -- for a class that builds week to week (a 6-week beginner line dance session), the
+                sessions as [first night, last night] ISO date pairs, read from the listing. New
+                people join on a session's first night, not in week 5 when everyone else already
+                knows the steps (Dec 7 review, Example #122). Between sessions it isn't running.
+                Someone already taking that session (their profile's in_series lists the
+                activity id) can still be seated any week. None means not a series.
 
 SUNSET is roughly when it gets dark in Black Diamond in each month (local time, mid-month,
 in hours: 16.25 is 4:15pm). In December it's dark by about 4:15pm, so "doesn't drive after dark"
@@ -61,6 +67,9 @@ code-only preview in demand.py, and the matchmaker keeps only the first GROUP_MA
 members of a group, because strangers meeting for the first time need a small
 group to actually talk (Nov 18 review, Example #47).
 """
+
+import datetime
+import re
 
 GROUP_MIN = 2
 GROUP_MAX = 5
@@ -99,7 +108,7 @@ WEEKEND = [5, 6]
 
 
 def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=None, dropin=None, family=False, home=False,
-       format=TOGETHER, team=None, once=False, min_age=None):
+       format=TOGETHER, team=None, once=False, min_age=None, series=None):
     times = {}
     if fixed is not None:
         times = fixed
@@ -109,7 +118,7 @@ def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=
     return {"id": id, "name": name, "neighborhood": NEIGHBORHOOD, "where": where, "tags": tags,
             "traits": traits, "days": days, "parts": parts, "months": months, "cost": cost, "outdoor": outdoor,
             "fixed": times, "dropin": window, "family": family, "home": home, "format": format, "team": team,
-            "once": once, "min_age": min_age}
+            "once": once, "min_age": min_age, "series": series}
 
 
 ACTIVITIES = [
@@ -260,3 +269,29 @@ def age_limit(activity):
     if limit is None:
         return None
     return int(limit)
+
+
+ISO_DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def sessions(activity):
+    # the sessions of a class that builds week to week, as sorted (first night, last night) date
+    # pairs, or [] when it isn't a series (Dec 7 Example #122). Unreadable pairs are skipped.
+    out = []
+    raw = activity.get("series") or []
+    i = 0
+    while i < len(raw):
+        pair = raw[i]
+        i += 1
+        try:
+            first_text, last_text = str(pair[0]), str(pair[1])
+            if not (ISO_DAY.fullmatch(first_text) and ISO_DAY.fullmatch(last_text)):
+                continue
+            first = datetime.date.fromisoformat(first_text)
+            last = datetime.date.fromisoformat(last_text)
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if last >= first:
+            out.append((first, last))
+    out.sort()
+    return out

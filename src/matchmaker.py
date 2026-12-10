@@ -555,6 +555,10 @@ def conflicts(person, activity, part, time_text, day):
     if joining is not None:
         # a class that builds week to week is joined on its first night (Dec 7 Example #122)
         out.append(first + " would join a class that builds week to week " + joining + "; new people start on a first night.")
+    private = demand.members_only(person, activity)
+    if private is not None:
+        # someone else's club meetup is for its members (Dec 9 Example #136)
+        out.append(first + " isn't a member, and it's a " + private[:private.index(" (not a member)")] + " (join the club first).")
     if part not in person["calendar"].get(day.isoformat(), []):
         out.append(first + " is busy that " + part + ".")
     hours = parse_hours(time_text)

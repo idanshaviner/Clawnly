@@ -109,6 +109,8 @@
     if (young) return { score: 0, why: young };
     var joining = midSeries(p, a, iso);
     if (joining) return { score: 0, why: joining };
+    var priv = membersOnly(p, a);
+    if (priv) return { score: 0, why: priv };
     if (!has(listOr(p.calendar[iso]), part)) return { score: 0, why: "busy" };
     if (!has(BUDGET_OK[p.budget], costFor(p, a))) return { score: 0, why: "over budget" };
     for (var i = 0; i < a.tags.length; i++) { if (has(p.dislikes, a.tags[i])) return { score: 0, why: "dislikes " + words(a.tags[i]) }; }
@@ -208,6 +210,22 @@
     }
     if (next !== null) return "between sessions, next starts " + next;
     return "no session listed";
+  }
+  // someone else's club meetup is for its members (same as demand.members_only, Dec 9 Example #136)
+  function clubName(a) {
+    if (typeof a.club !== "string" || !a.club.trim()) return null;
+    return a.club.trim();
+  }
+  function squash(t) { return t.toLowerCase().split(/\s+/).filter(function (w) { return w; }).join(" "); }
+  function membersOnly(p, a) {
+    var name = clubName(a);
+    if (name === null) return null;
+    var mine = p.clubs || [];
+    if (typeof mine === "string") mine = [mine];
+    for (var i = 0; i < mine.length; i++) {
+      if (typeof mine[i] === "string" && squash(mine[i]) === squash(name)) return null;
+    }
+    return "members-only meetup of " + name + " (not a member)";
   }
   var COST_LEVELS = ["free", "low", "mid"];
   function costFor(p, a) {
@@ -589,6 +607,8 @@
     if (tooYoung(p, a)) out.push(f + " is " + p.age + ", and it's " + ageLimit(a) + " and over (the venue's legal limit).");
     var joining = midSeries(p, a, iso);
     if (joining) out.push(f + " would join a class that builds week to week " + joining + "; new people start on a first night.");
+    var priv = membersOnly(p, a);
+    if (priv) out.push(f + " isn't a member, and it's a " + priv.slice(0, priv.indexOf(" (not a member)")) + " (join the club first).");
     if (!has(listOr(p.calendar[iso]), part)) out.push(f + " is busy that " + part + ".");
     var hours = parseHours(time), soft = wants(p, a);
     if (hours && has(p.avoid, "early_mornings") && hours[0] < 9 && !soft) out.push("It starts before 9am, and " + f + " avoids early mornings.");

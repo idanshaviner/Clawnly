@@ -1602,3 +1602,22 @@ def test_the_browser_copy_refuses_a_mid_session_yes_too():
     js = open("src/web/run-clawnly.js").read()
     assert "var joining = midSeries(p, a, iso);" in js and "if (joining) return { score: 0, why: joining };" in js
     assert "would join a class that builds week to week \" + joining + \"; new people start on a first night." in js
+
+
+def test_code_refuses_a_yes_to_someone_elses_club_meetup():
+    # Dec 9 review (Example #136): a private club's hike is for its members, not three strangers
+    hike = dict(catalog.get("book-club"), id="wow-hike", club="Women Outdoor Warriors")
+    day = datetime.date(2026, 12, 15)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", kids_at_home=False, age=45,
+                  likes=[{"tag": t, "weight": 3} for t in hike["tags"]])
+    person["calendar"] = {day.isoformat(): ["afternoon", "evening"]}
+    found = matchmaker.conflicts(person, hike, "evening", "6pm-7pm", day)
+    assert any("isn't a member, and it's a members-only meetup of Women Outdoor Warriors (join the club first)." in c for c in found)
+    joined = matchmaker.conflicts(dict(person, clubs=["Women Outdoor Warriors"]), hike, "evening", "6pm-7pm", day)
+    assert not any("members-only" in c for c in joined)
+
+
+def test_the_browser_copy_refuses_a_club_meetup_yes_too():
+    js = open("src/web/run-clawnly.js").read()
+    assert "var priv = membersOnly(p, a);" in js and "if (priv) return { score: 0, why: priv };" in js
+    assert "\" isn't a member, and it's a \" + priv.slice(0, priv.indexOf(\" (not a member)\")) + \" (join the club first).\"" in js

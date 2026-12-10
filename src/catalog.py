@@ -55,6 +55,12 @@ Each activity:
                 knows the steps (Dec 7 review, Example #122). Between sessions it isn't running.
                 Someone already taking that session (their profile's in_series lists the
                 activity id) can still be seated any week. None means not a series.
+  club       -- the name of a private club when the listing is that club's own meetup (members
+                only: you ask to join, pay dues, and the location is shown only to members), like
+                the Women Outdoor Warriors hike on Meetup (Dec 9 review, Example #136). Someone
+                else's club meetup isn't a public event to send a group of strangers to, so only
+                people whose profile's clubs lists that club are seated. None means open to the
+                public.
 
 SUNSET is roughly when it gets dark in Black Diamond in each month (local time, mid-month,
 in hours: 16.25 is 4:15pm). In December it's dark by about 4:15pm, so "doesn't drive after dark"
@@ -108,7 +114,7 @@ WEEKEND = [5, 6]
 
 
 def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=None, dropin=None, family=False, home=False,
-       format=TOGETHER, team=None, once=False, min_age=None, series=None):
+       format=TOGETHER, team=None, once=False, min_age=None, series=None, club=None):
     times = {}
     if fixed is not None:
         times = fixed
@@ -118,7 +124,7 @@ def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=
     return {"id": id, "name": name, "neighborhood": NEIGHBORHOOD, "where": where, "tags": tags,
             "traits": traits, "days": days, "parts": parts, "months": months, "cost": cost, "outdoor": outdoor,
             "fixed": times, "dropin": window, "family": family, "home": home, "format": format, "team": team,
-            "once": once, "min_age": min_age, "series": series}
+            "once": once, "min_age": min_age, "series": series, "club": club}
 
 
 ACTIVITIES = [
@@ -295,3 +301,12 @@ def sessions(activity):
             out.append((first, last))
     out.sort()
     return out
+
+
+def club(activity):
+    # the private club whose members-only meetup this is, or None when it's open to the public
+    # (Dec 9 Example #136). Blank or non-text values count as open.
+    name = activity.get("club")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return name.strip()

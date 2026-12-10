@@ -575,3 +575,64 @@ def test_the_browser_copy_holds_beginners_for_a_first_night_the_same_way():
                                   datetime.date.fromisoformat(c[1])) for c in cases]
     assert json.loads(done.stdout) == expected
     assert expected[0] is None and expected[1].startswith("mid-session") and expected[2] is None
+
+
+def _club_hike():
+    # Example #136: a Women Outdoor Warriors (WOW) hike on the Ridge Loop Trail, posted on Meetup,
+    # Tuesday, December 15, 3-4:30pm. WOW asks new members to join, charges dues and shows the
+    # location only to members, so it's the club's meetup, not a public event.
+    tue = [1]
+    return {"id": "wow-hike", "name": "Ridge Loop Trail hike", "tags": ["hiking"], "traits": [],
+            "days": tue, "parts": ["afternoon"], "months": catalog.ALL_YEAR, "cost": "free", "outdoor": True,
+            "fixed": {"afternoon": "3pm-4:30pm"}, "dropin": {}, "family": False, "home": False,
+            "format": "together", "team": None, "once": False, "min_age": None, "series": None,
+            "club": "Women Outdoor Warriors"}
+
+
+def test_someone_elses_club_meetup_is_not_a_public_event(monkeypatch):
+    # Dec 9 review (Example #136): three hikers who've never met are sent to a private club's hike.
+    # Code seats only the club's own members; everyone else gets a public hike instead.
+    hike = _club_hike()
+    tue = datetime.date(2026, 12, 15)
+    hiker = person(likes=[{"tag": "hiking", "weight": 3}], calendar={tue.isoformat(): ["afternoon"]})
+    why = "members-only meetup of Women Outdoor Warriors (not a member)"
+    assert demand.fit(hiker, hike, tue, "afternoon") == (0, why)
+    assert demand.fit(dict(hiker, clubs=["women outdoor  warriors"]), hike, tue, "afternoon") == (3, None)
+    assert demand.members_only(dict(hiker, clubs="Women Outdoor Warriors"), hike) is None
+    assert demand.members_only(dict(hiker, clubs=["Book Club"]), hike) == why
+    # open to the public (no club, or a blank one) changes nothing, and today's catalog has no club meetups
+    assert demand.members_only(hiker, dict(hike, club=None)) is None
+    assert demand.members_only(hiker, dict(hike, club="  ")) is None
+    assert all(catalog.club(a) is None for a in catalog.ACTIVITIES)
+    # a break room for the club hike holds only members, so three strangers are never sent
+    monkeypatch.setattr(catalog, "ACTIVITIES", catalog.ACTIVITIES + [hike])
+    people = [dict(hiker, id="k8"), dict(hiker, id="l8"), dict(hiker, id="m8")]
+    assert demand.propose_groups(people, [hike], tue)["groups"] == []
+    members = [dict(p, clubs=["Women Outdoor Warriors"]) for p in people]
+    assert len(demand.propose_groups(members, [hike], tue)["groups"]) == 1
+
+
+def test_the_browser_copy_keeps_club_meetups_for_members_the_same_way():
+    import json
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    here = os.path.dirname(os.path.abspath(__file__))
+    js = open(os.path.join(here, "..", "src", "web", "run-clawnly.js")).read()
+    start = js.index("  function clubName")
+    end = js.index("  var COST_LEVELS")
+    cases = [[None, "Women Outdoor Warriors"], [[], "Women Outdoor Warriors"],
+             [["women outdoor  warriors"], "Women Outdoor Warriors"], ["Women Outdoor Warriors", "Women Outdoor Warriors"],
+             [["Book Club", 7], "Women Outdoor Warriors"], [[], None], [[], "  "], [[], 5], [["X"], " X "]]
+    script = (js[start:end] + "\nvar cases = " + json.dumps(cases) + ";\n" +
+              "var out = []; for (var i = 0; i < cases.length; i++) {\n" +
+              "  out.push(membersOnly({ clubs: cases[i][0] }, { club: cases[i][1] })); }\n" +
+              "process.stdout.write(JSON.stringify(out));\n")
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    expected = [demand.members_only({"clubs": c[0]}, {"club": c[1]}) for c in cases]
+    assert json.loads(done.stdout) == expected
+    assert expected[1].startswith("members-only") and expected[2] is None and expected[5] is None

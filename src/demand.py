@@ -167,6 +167,24 @@ def too_young(person, activity):
     return None
 
 
+def members_only(person, activity):
+    # someone else's club meetup isn't a public event: a private club (Women Outdoor Warriors on
+    # Meetup) has you ask to join, pay dues, and shows the location only to members, so three
+    # strangers aren't sent to it (Dec 9 review, Example #136). None when it's open to the public
+    # or their profile's clubs lists that club (case and spacing don't matter).
+    name = catalog.club(activity)
+    if name is None:
+        return None
+    mine = person.get("clubs") or []
+    if isinstance(mine, str):
+        mine = [mine]
+    key = " ".join(name.lower().split())
+    for c in mine:
+        if isinstance(c, str) and " ".join(c.lower().split()) == key:
+            return None
+    return "members-only meetup of " + name + " (not a member)"
+
+
 def mid_series(person, activity, day):
     # a class that builds week to week is joined on a session's first night: three beginners sent
     # to week 5 of 6 feel lost, not welcome (Dec 7 review, Example #122). None when they can come:
@@ -297,6 +315,9 @@ def fit(person, activity, day, part):
     joining = mid_series(person, activity, day)
     if joining is not None:
         return 0, joining
+    private = members_only(person, activity)
+    if private is not None:
+        return 0, private
     if part not in person["calendar"].get(day.isoformat(), []):
         return 0, "busy"
     if cost_for(person, activity) not in BUDGET_OK[person["budget"]]:

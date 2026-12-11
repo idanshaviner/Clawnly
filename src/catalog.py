@@ -61,6 +61,11 @@ Each activity:
                 else's club meetup isn't a public event to send a group of strangers to, so only
                 people whose profile's clubs lists that club are seated. None means open to the
                 public.
+  rotate     -- for rotating open play (a pickleball open gym where players rotate in and play
+                with whoever is up next): the number of players who can keep one court, 4 for
+                doubles. Three strangers spend the night on different courts and barely speak, so
+                the group is one full court that keeps a court together (Dec 10 review, Example
+                #142). None means people stay together.
 
 SUNSET is roughly when it gets dark in Black Diamond in each month (local time, mid-month,
 in hours: 16.25 is 4:15pm). In December it's dark by about 4:15pm, so "doesn't drive after dark"
@@ -114,7 +119,7 @@ WEEKEND = [5, 6]
 
 
 def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=None, dropin=None, family=False, home=False,
-       format=TOGETHER, team=None, once=False, min_age=None, series=None, club=None):
+       format=TOGETHER, team=None, once=False, min_age=None, series=None, club=None, rotate=None):
     times = {}
     if fixed is not None:
         times = fixed
@@ -124,7 +129,7 @@ def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=
     return {"id": id, "name": name, "neighborhood": NEIGHBORHOOD, "where": where, "tags": tags,
             "traits": traits, "days": days, "parts": parts, "months": months, "cost": cost, "outdoor": outdoor,
             "fixed": times, "dropin": window, "family": family, "home": home, "format": format, "team": team,
-            "once": once, "min_age": min_age, "series": series, "club": club}
+            "once": once, "min_age": min_age, "series": series, "club": club, "rotate": rotate}
 
 
 ACTIVITIES = [
@@ -253,10 +258,13 @@ def team_size(activity):
 
 def group_max(activity):
     # the biggest group for this activity: one full team when it's played in teams that fit a
-    # first meetup, otherwise GROUP_MAX
+    # first meetup, one full court at rotating open play, otherwise GROUP_MAX
     team = team_size(activity)
     if team is not None and team <= GROUP_MAX:
         return team
+    court = court_size(activity)
+    if court is not None:
+        return court
     return GROUP_MAX
 
 
@@ -301,6 +309,14 @@ def sessions(activity):
             out.append((first, last))
     out.sort()
     return out
+
+
+def court_size(activity):
+    # players who can keep one court at rotating open play (Example #142), or None
+    n = activity.get("rotate")
+    if isinstance(n, int) and not isinstance(n, bool) and GROUP_MIN <= n <= GROUP_MAX:
+        return n
+    return None
 
 
 def club(activity):

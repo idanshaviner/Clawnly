@@ -406,6 +406,10 @@ def propose_groups(people, activities, day):
             if candidate["id"] not in placed and no_show_hold(people_by_id[candidate["id"]]) is None:
                 members.append(candidate)
             j += 1
+        court = catalog.court_size(activity)
+        # rotating open play splits a smaller group across courts (Example #142)
+        if court is not None and len(members) < court:
+            members = []
         if len(members) >= catalog.GROUP_MIN:
             k = 0
             while k < len(members):

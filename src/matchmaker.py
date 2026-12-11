@@ -275,6 +275,9 @@ def _plan_payload(rooms, people, plans=None, day=None, invites=None):
         team = catalog.team_size(a)
         if team is not None:
             header = header + ", " + team_note(team)
+        court = catalog.court_size(a)
+        if court is not None:
+            header = header + ", ROTATING OPEN PLAY (one full court of " + str(court) + " that keeps one court)"
         limit = catalog.age_limit(a)
         if limit is not None:
             header = header + ", " + age_note(limit)
@@ -1117,6 +1120,12 @@ def check_plan(raw, rooms, max_groups, people):
             members.append(pid)
         if len(members) < 2:
             rejected.append(activity["name"] + ": fewer than 2 valid people")
+            continue
+        court = catalog.court_size(activity)
+        if court is not None and len(members) < court:
+            # rotating open play: fewer than one court get split across courts (Example #142)
+            rejected.append(activity["name"] + ": rotating open play needs one full court of " + str(court) +
+                            " that keeps one court, and " + str(len(members)) + " would be split up")
             continue
         # strangers meeting for the first time need a small group (Example #47), and an event played
         # in teams gets one full team, not a team plus a spare (Example #99)

@@ -1621,3 +1621,81 @@ def test_the_browser_copy_refuses_a_club_meetup_yes_too():
     js = open("src/web/run-clawnly.js").read()
     assert "var priv = membersOnly(p, a);" in js and "if (priv) return { score: 0, why: priv };" in js
     assert "\" isn't a member, and it's a \" + priv.slice(0, priv.indexOf(\" (not a member)\")) + \" (join the club first).\"" in js
+
+
+def _open_gym():
+    # Example #142: pickleball open gym, Friday, December 18, 8-10pm, free, all levels.
+    # Players rotate in and out and play with whoever is there.
+    return {"id": "open-gym", "name": "Pickleball open gym", "where": "Issaquah", "tags": ["pickleball"],
+            "traits": [], "days": [4], "parts": ["evening"], "months": catalog.ALL_YEAR, "cost": "free",
+            "outdoor": False, "fixed": {"evening": "8pm-10pm"}, "dropin": {}, "family": False, "home": False,
+            "format": "together", "team": None, "once": False, "min_age": None, "series": None, "club": None,
+            "rotate": 4}
+
+
+def test_rotating_open_play_needs_one_full_court():
+    # Dec 10 review (Example #142): three strangers at rotating open play spend the night on
+    # different courts. Code keeps a group only when it fills one court (4) that can stay together.
+    gym = _open_gym()
+    assert catalog.court_size(gym) == 4 and catalog.group_max(gym) == 4
+    assert catalog.court_size({"rotate": 1}) is None and catalog.court_size({"rotate": True}) is None
+    assert catalog.court_size({"rotate": 6}) is None and catalog.court_size({}) is None
+    assert all(catalog.court_size(a) is None for a in catalog.ACTIVITIES)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", likes=[{"tag": "pickleball", "weight": 3}])
+    ids = ["a", "b", "c", "d", "e"]
+    people = {i: dict(person, id=i, name=i.upper() + ". Test") for i in ids}
+    room = {"activity": "open-gym", "part": "evening", "candidates": [{"id": i, "score": 3} for i in ids]}
+    import matchmaker as mm
+    # catalog.get looks up ACTIVITIES, so register the gym for this check
+    saved = catalog.ACTIVITIES
+    catalog.ACTIVITIES = list(saved) + [gym]
+    try:
+        assert "ROTATING OPEN PLAY" in mm._plan_payload([room], people)
+        trio = {"groups": [{"activity": "open-gym", "part": "evening", "members": ["a", "b", "c"], "time": "8pm-10pm"}]}
+        groups, rejected = mm.check_plan(trio, [room], 5, people)
+        assert groups == []
+        assert any("one full court of 4" in r for r in rejected)
+        four = {"groups": [{"activity": "open-gym", "part": "evening", "members": ids, "time": "8pm-10pm"}]}
+        groups, rejected = mm.check_plan(four, [room], 5, people)
+        assert [m["id"] for m in groups[0]["members"]] == ["a", "b", "c", "d"]
+        assert groups[0]["alternates"] == ["e"]
+    finally:
+        catalog.ACTIVITIES = saved
+
+
+def test_the_code_only_preview_skips_a_rotating_court_that_cannot_be_filled():
+    day = datetime.date(2026, 12, 18)  # Friday
+    gym = _open_gym()
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", paused_until=None,
+                  likes=[{"tag": "pickleball", "weight": 3}], calendar={day.isoformat(): ["evening"]})
+    saved = catalog.ACTIVITIES
+    catalog.ACTIVITIES = list(saved) + [gym]
+    try:
+        three = [dict(person, id="p" + str(i)) for i in range(3)]
+        assert demand.propose_groups(three, [gym], day)["groups"] == []
+        four = [dict(person, id="p" + str(i)) for i in range(5)]
+        groups = demand.propose_groups(four, [gym], day)["groups"]
+        assert len(groups) == 1 and len(groups[0]["members"]) == 4
+    finally:
+        catalog.ACTIVITIES = saved
+
+
+def test_the_browser_copy_sizes_a_rotating_court_the_same_way():
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    js = open("src/web/run-clawnly.js").read()
+    start = js.index("  function meetsTogether(a)")
+    end = js.index("  function fit(p, a, iso, part) {")
+    script = "var DATA = {groupMin: 2, groupMax: 5};\n" + js[start:end] + """
+var out = [courtSize({rotate: 4}), courtSize({}), courtSize({rotate: 1}), courtSize({rotate: true}),
+  groupMaxFor({rotate: 4}), groupMaxFor({team: 4}), groupMaxFor({})];
+console.log(JSON.stringify(out));
+"""
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    import json
+    assert json.loads(done.stdout) == [4, None, None, None, 4, 4, 5]
+    assert "rotating open play needs one full court of" in js

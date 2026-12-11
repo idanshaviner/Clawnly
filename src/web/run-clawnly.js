@@ -88,9 +88,17 @@
     return null;
   }
   // one full team when it fits a first meetup, else groupMax (catalog.group_max)
+  // players who can keep one court at rotating open play, or null (catalog.court_size, Example #142)
+  function courtSize(a) {
+    var n = a.rotate;
+    if (typeof n === "number" && Math.floor(n) === n && n >= DATA.groupMin && n <= DATA.groupMax) return n;
+    return null;
+  }
   function groupMaxFor(a) {
     var t = teamSize(a);
     if (t !== null && t <= DATA.groupMax) return t;
+    var c = courtSize(a);
+    if (c !== null) return c;
     return DATA.groupMax;
   }
   function teamNote(t) {
@@ -434,6 +442,8 @@
       if (a.home) header += ", AT A NEIGHBOR'S HOME (strangers meet first in public: for a first meetup name a public spot nearby, like the Black Diamond Library or Bakery, and save the home for a group that has met)";
       var team = teamSize(a);
       if (team !== null) header += ", " + teamNote(team);
+      var court = courtSize(a);
+      if (court !== null) header += ", ROTATING OPEN PLAY (one full court of " + court + " that keeps one court)";
       var limit = ageLimit(a);
       if (limit !== null) header += ", AGES " + limit + "+ (legal limit)";
       var dark = darkNote(a, s.part, iso);
@@ -773,6 +783,9 @@
         members.push(id);
       }
       if (members.length < DATA.groupMin) { rejected.push(ACTS[slot.activity].name + ": fewer than " + DATA.groupMin + " valid people"); continue; }
+      // rotating open play: fewer than one court get split across courts (catalog.court_size, Example #142)
+      var courtNeed = courtSize(ACTS[slot.activity]);
+      if (courtNeed !== null && members.length < courtNeed) { rejected.push(ACTS[slot.activity].name + ": rotating open play needs one full court of " + courtNeed + " that keeps one court, and " + members.length + " would be split up"); continue; }
       // strangers meeting for the first time need a small group (matchmaker.FIRST_MEETUP_MAX, Nov 18 Example #47)
       // and an event played in teams gets one full team, not a team plus a spare (catalog.group_max, Example #99)
       var biggest = groupMaxFor(ACTS[slot.activity]);

@@ -259,3 +259,78 @@ def test_a_no_from_anyone_means_no_second_meetup_and_is_logged_once(monkeypatch)
     assert not any("offer a second meetup" in t for t in lines)
     assert checkin.mutual_count(nb["id"]) == 0
     assert checkin.state_for(alex)["mutual"] is False
+
+
+# ----- the again circle: part of a group wants a second meetup (open Example #103) ----
+
+def three_people():
+    nb = make_neighborhood()
+    alex = make_joined_resident(nb, "a@example.com", "Alex")
+    bao = make_joined_resident(nb, "b@example.com", "Bao")
+    cy = make_joined_resident(nb, "c@example.com", "Cy")
+    return nb, alex, bao, cy
+
+
+def test_two_yeses_and_a_lukewarm_fine_get_just_the_two_a_second_meetup(monkeypatch):
+    # Example #103: P3 said "it was fine" (stored as not a yes); Q3 and R3 said yes
+    reset()
+    nb, alex, bao, cy = three_people()
+    match_id = make_sealed(nb, [alex, bao, cy])
+    clock(monkeypatch, OPENS)
+    checkin.answer(alex, match_id, True, False)
+    checkin.answer(bao, match_id, True, True)
+    assert checkin.again_circle(db.get_match(match_id)) == []  # Cy hasn't answered yet
+    checkin.answer(cy, match_id, True, True)
+    assert checkin.again_circle(db.get_match(match_id)) == [bao["id"], cy["id"]]
+    lines = texts_for(nb)
+    assert ("2 of 3 on invitation #" + str(match_id) + " would meet again (Bao, Cy): offer just them a second meetup.") in lines
+    assert not any("no second meetup" in t for t in lines)
+    assert checkin.mutual_count(nb["id"]) == 0
+    assert checkin.second_meetup_count(nb["id"]) == 1
+    progress = admin.neighborhood_progress(db.get_neighborhood(nb["id"]))
+    assert progress["would_meet_again_count"] == 0 and progress["second_meetup_count"] == 1
+
+
+def test_the_circle_is_never_shown_to_members_so_nobody_learns_who_said_no(monkeypatch):
+    reset()
+    nb, alex, bao, cy = three_people()
+    match_id = make_sealed(nb, [alex, bao, cy])
+    clock(monkeypatch, OPENS)
+    checkin.answer(alex, match_id, True, False)
+    checkin.answer(bao, match_id, True, True)
+    checkin.answer(cy, match_id, True, True)
+    people = [alex, bao, cy]
+    i = 0
+    while i < len(people):
+        state = checkin.state_for(people[i])
+        assert state["mutual"] is False
+        assert set(state.keys()) == {"state", "match_id", "met", "would_meet_again", "mutual"}
+        i += 1
+
+
+def test_one_yes_is_not_a_circle_and_someone_who_didnt_meet_never_joins(monkeypatch):
+    reset()
+    nb, alex, bao, cy = three_people()
+    match_id = make_sealed(nb, [alex, bao, cy])
+    clock(monkeypatch, OPENS)
+    checkin.answer(alex, match_id, True, True)
+    checkin.answer(bao, match_id, False, None)
+    checkin.answer(cy, match_id, True, False)
+    assert checkin.again_circle(db.get_match(match_id)) == []
+    assert checkin.second_meetup_count(nb["id"]) == 0
+    lines = texts_for(nb)
+    assert "Everyone answered the check-in on invitation #" + str(match_id) + ": no second meetup." in lines
+
+
+def test_a_whole_group_yes_is_still_the_mutual_line_and_counts_once_each_way(monkeypatch):
+    reset()
+    nb, alex, bao, cy = three_people()
+    match_id = make_sealed(nb, [alex, bao, cy])
+    clock(monkeypatch, OPENS)
+    checkin.answer(alex, match_id, True, True)
+    checkin.answer(bao, match_id, True, True)
+    checkin.answer(cy, match_id, True, True)
+    lines = texts_for(nb)
+    assert "Everyone on invitation #" + str(match_id) + " would meet again: offer a second meetup." in lines
+    assert not any("offer just them" in t for t in lines)
+    assert checkin.mutual_count(nb["id"]) == 1 and checkin.second_meetup_count(nb["id"]) == 1

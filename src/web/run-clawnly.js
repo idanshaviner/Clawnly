@@ -88,9 +88,17 @@
     return null;
   }
   // one full team when it fits a first meetup, else groupMax (catalog.group_max)
+  // players who can keep one court at rotating open play, or null (catalog.court_size, Example #142)
+  function courtSize(a) {
+    var n = a.rotate;
+    if (typeof n === "number" && Math.floor(n) === n && n >= DATA.groupMin && n <= DATA.groupMax) return n;
+    return null;
+  }
   function groupMaxFor(a) {
     var t = teamSize(a);
     if (t !== null && t <= DATA.groupMax) return t;
+    var c = courtSize(a);
+    if (c !== null) return c;
     return DATA.groupMax;
   }
   function teamNote(t) {
@@ -103,6 +111,14 @@
     if (!has(a.days, weekday(iso)) || !has(a.parts, part)) return { score: 0, why: "not running then" };
     var until = pausedUntil(p, iso);
     if (until) return { score: 0, why: "paused until " + until };
+    var moving = movingAway(p, a, iso);
+    if (moving) return { score: 0, why: moving };
+    var young = tooYoung(p, a);
+    if (young) return { score: 0, why: young };
+    var joining = midSeries(p, a, iso);
+    if (joining) return { score: 0, why: joining };
+    var priv = membersOnly(p, a);
+    if (priv) return { score: 0, why: priv };
     if (!has(listOr(p.calendar[iso]), part)) return { score: 0, why: "busy" };
     if (!has(BUDGET_OK[p.budget], costFor(p, a))) return { score: 0, why: "over budget" };
     for (var i = 0; i < a.tags.length; i++) { if (has(p.dislikes, a.tags[i])) return { score: 0, why: "dislikes " + words(a.tags[i]) }; }
@@ -118,13 +134,13 @@
   // a full ISO date, or an ISO date-time whose date part we take: the same pattern as demand.PAUSE_PATTERN
   var PAUSE_PATTERN = /^([0-9]{4}-[0-9]{2}-[0-9]{2})(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?)?$/;
   var pauseWarned = {};
-  function pauseDate(p) {
-    // the ISO day someone's break ends, or null. A bad value ("January", "01/04/2027", a number) is
-    // no pause, warned once, so the two copies agree (demand.pause_date, Nov 24 review)
-    var until = p.paused_until;
-    if (until === undefined || until === null || until === "") return null;
-    if (typeof until === "string") {
-      var found = PAUSE_PATTERN.exec(until);
+  function dateField(p, field, meaning) {
+    // a profile date (paused_until, moving_on) as an ISO day, or null. A bad value ("January",
+    // "01/04/2027", a number) counts as not set, warned once, so the two copies agree (demand.date_field, Nov 24 review)
+    var value = p[field];
+    if (value === undefined || value === null || value === "") return null;
+    if (typeof value === "string") {
+      var found = PAUSE_PATTERN.exec(value);
       if (found) {
         var parts = found[1].split("-"), y = Number(parts[0]), m = Number(parts[1]), d = Number(parts[2]);
         var day = new Date(Date.UTC(y, m - 1, d));
@@ -132,11 +148,26 @@
         if (y >= 1 && day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d) return found[1];
       }
     }
-    var key = p.id + "|" + String(until);
+    var key = p.id + "|" + field + "|" + String(value);
     if (!pauseWarned[key]) {
       pauseWarned[key] = true;
-      if (typeof console !== "undefined") console.warn("ignoring bad paused_until " + JSON.stringify(until) + " for person " + p.id + ": treated as no pause");
+      if (typeof console !== "undefined") console.warn("ignoring bad " + field + " " + JSON.stringify(value) + " for person " + p.id + ": treated as " + meaning);
     }
+    return null;
+  }
+  function pauseDate(p) { return dateField(p, "paused_until", "no pause"); }
+  // Clawnly is for neighbors who'll still be here: within 8 weeks of a move, no recurring groups;
+  // a one-time event ("once") is still fine until the move (same as demand.moving_away, Dec 3 Example #114)
+  var MOVING_SOON_DAYS = 56;
+  function movingDate(p) { return dateField(p, "moving_on", "not moving"); }
+  function movingAway(p, a, iso) {
+    var leaving = movingDate(p);
+    if (!leaving) return null;
+    if (iso >= leaving) return "moved away " + leaving;
+    if (a.once) return null;
+    var x = iso.split("-"), y = leaving.split("-");
+    var days = (Date.UTC(Number(y[0]), Number(y[1]) - 1, Number(y[2])) - Date.UTC(Number(x[0]), Number(x[1]) - 1, Number(x[2]))) / 86400000;
+    if (days <= MOVING_SOON_DAYS) return "moving away " + leaving;
     return null;
   }
   function pausedUntil(p, iso) {
@@ -145,6 +176,64 @@
     var until = pauseDate(p);
     if (!until || iso >= until) return null;
     return until;
+  }
+  // a venue's legal age limit (a bar is 21+) is a hard rule, like an avoid (same as demand.too_young, Dec 4 Example #119)
+  function ageLimit(a) {
+    if (a.min_age === undefined || a.min_age === null) return null;
+    return Number(a.min_age);
+  }
+  function tooYoung(p, a) {
+    var limit = ageLimit(a);
+    if (limit === null || p.age === undefined || p.age === null) return null;
+    if (Number(p.age) < limit) return "under " + limit + " (the venue is " + limit + "+)";
+    return null;
+  }
+  // a class that builds week to week is joined on a session's first night (same as demand.mid_series, Dec 7 Example #122)
+  var ISO_DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+  function sessions(a) {
+    var raw = a.series || [], out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var pair = raw[i];
+      if (!pair || pair.length < 2) continue;
+      var first = String(pair[0]), last = String(pair[1]);
+      if (!ISO_DAY.test(first) || !ISO_DAY.test(last) || isNaN(Date.parse(first)) || isNaN(Date.parse(last))) continue;
+      if (last >= first) out.push([first, last]);
+    }
+    out.sort(function (x, y) { return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0); });
+    return out;
+  }
+  function midSeries(p, a, iso) {
+    var runs = sessions(a), next = null;
+    if (runs.length === 0) return null;
+    for (var i = 0; i < runs.length; i++) {
+      var first = runs[i][0], last = runs[i][1];
+      if (first <= iso && iso <= last) {
+        if (iso === first || has(p.in_series || [], a.id)) return null;
+        for (var j = 0; j < runs.length; j++) {
+          if (runs[j][0] > iso) return "mid-session (started " + first + "), next starts " + runs[j][0];
+        }
+        return "mid-session (started " + first + "), no next session listed";
+      }
+      if (first > iso && next === null) next = first;
+    }
+    if (next !== null) return "between sessions, next starts " + next;
+    return "no session listed";
+  }
+  // someone else's club meetup is for its members (same as demand.members_only, Dec 9 Example #136)
+  function clubName(a) {
+    if (typeof a.club !== "string" || !a.club.trim()) return null;
+    return a.club.trim();
+  }
+  function squash(t) { return t.toLowerCase().split(/\s+/).filter(function (w) { return w; }).join(" "); }
+  function membersOnly(p, a) {
+    var name = clubName(a);
+    if (name === null) return null;
+    var mine = p.clubs || [];
+    if (typeof mine === "string") mine = [mine];
+    for (var i = 0; i < mine.length; i++) {
+      if (typeof mine[i] === "string" && squash(mine[i]) === squash(name)) return null;
+    }
+    return "members-only meetup of " + name + " (not a member)";
   }
   var COST_LEVELS = ["free", "low", "mid"];
   function costFor(p, a) {
@@ -324,6 +413,7 @@
       "- A room marked DROP-IN is a real event people wander through (a market, an open house): its hours are not a meeting time. Pick one meeting time inside them and name a meeting spot in every proposal, or people come and go without ever meeting.",
       "- A room marked AT A NEIGHBOR'S HOME happens at someone's house. Strangers meet first in public: name a public spot nearby (the Black Diamond Library, the Bakery) in the proposal, and leave the home for a group that has met and wants a second meetup.",
       "- TEAMS OF N: played in teams of N. Make the group one full team of N when that many keen people fit, so no stranger fills it.",
+      "- AGES N+: the venue's legal age limit; code keeps anyone younger out. No kids along.",
       "- AFTER DARK, ENDS AFTER DARK and DARK BY say when it gets dark that day: check it against what each person told their agent (no driving after dark), and pick an earlier time or have their agent ask first. COLD AND WET OUTSIDE: say so in every proposal.",
       "- Name up to 2 alternates per group from the same break room, in case someone declines.",
       "- Write a short, personal proposal to each member's agent: what, when, where, how many others, and why it fits this person. Don't name the other people yet.",
@@ -352,6 +442,10 @@
       if (a.home) header += ", AT A NEIGHBOR'S HOME (strangers meet first in public: for a first meetup name a public spot nearby, like the Black Diamond Library or Bakery, and save the home for a group that has met)";
       var team = teamSize(a);
       if (team !== null) header += ", " + teamNote(team);
+      var court = courtSize(a);
+      if (court !== null) header += ", ROTATING OPEN PLAY (one full court of " + court + " that keeps one court)";
+      var limit = ageLimit(a);
+      if (limit !== null) header += ", AGES " + limit + "+ (legal limit)";
       var dark = darkNote(a, s.part, iso);
       if (dark) header += ", " + dark;
       lines.push("", header + " (" + s.candidates.length + " in the room)");
@@ -364,10 +458,12 @@
           if (!seen[c.id]) { seen[c.id] = true; listed.push(c.id); }
         } else rest.push(c.id);
       }
-      for (var q = 0; q < split.mild.length; q++) mild.push(split.mild[q].id);
+      var held = [];
+      for (var q = 0; q < split.mild.length; q++) { if (noShowHold(PEOPLE[split.mild[q].id])) held.push(split.mild[q].id); else mild.push(split.mild[q].id); }
       lines.push("  keenest: " + top.join("; "));
       if (rest.length > 0) lines.push("  also: " + rest.join(" "));
       if (mild.length > 0) lines.push("  mild, alternates only: " + mild.join(" "));
+      if (held.length > 0) lines.push("  " + NO_SHOW_NOTE + ": " + held.join(" "));
     }
     lines.push("", "PEOPLE:");
     for (var k = 0; k < listed.length; k++) lines.push(personLine(listed[k]));
@@ -393,12 +489,19 @@
     }
     return out.join(", ");
   }
+  // a silent no-show holds someone as an alternate until they answer their check-in (same as demand.no_show_hold, Dec 7 Example #125)
+  var NO_SHOW_NOTE = "silent no-show, alternates only";
+  function noShowHold(p) {
+    var n = parseInt(p.silent_no_shows || 0, 10);
+    if (!(n > 0)) return null;
+    return "skipped " + n + (n === 1 ? " meetup" : " meetups") + " without a word, waiting on their check-in";
+  }
   function splitRoom(slot) {
     // the room's candidates who can be members, and the ones who can only be alternates
     var a = ACTS[slot.activity], strong = [], mild = [];
     for (var i = 0; i < slot.candidates.length; i++) {
       var c = slot.candidates[i];
-      if (keenness(PEOPLE[c.id], a) >= STRONG) strong.push(c); else mild.push(c);
+      if (keenness(PEOPLE[c.id], a) >= STRONG && !noShowHold(PEOPLE[c.id])) strong.push(c); else mild.push(c);
     }
     return { strong: strong, mild: mild };
   }
@@ -492,6 +595,8 @@
     if (sleepHours(p)) lines.push("Works nights and usually sleeps " + p.sleeps + ": a free slot then may still be sleep.");
     var until = pauseDate(p);
     if (until) lines.push("Asked for a break from plans until " + dayLabel(until) + ".");
+    var leaving = movingDate(p);
+    if (leaving) lines.push("Moving away on " + dayLabel(leaving) + ": a one-time outing is fine before then, not a group meant to keep meeting.");
     var days = Object.keys(p.calendar).sort(), week = [];
     for (var d = 0; d < days.length; d++) {
       var free = listOr(p.calendar[days[d]]), txt = "busy";
@@ -506,6 +611,14 @@
     var f = p.name.split(" ")[0], out = [];
     var until = pausedUntil(p, iso);
     if (until) out.push(f + " asked for a break from plans until " + dayLabel(until) + ".");
+    var moving = movingAway(p, a, iso);
+    if (moving && moving.indexOf("moved") === 0) out.push(f + " has moved away (on " + dayLabel(movingDate(p)) + ").");
+    else if (moving) out.push(f + " is moving away on " + dayLabel(movingDate(p)) + ", and this is a group meant to keep meeting.");
+    if (tooYoung(p, a)) out.push(f + " is " + p.age + ", and it's " + ageLimit(a) + " and over (the venue's legal limit).");
+    var joining = midSeries(p, a, iso);
+    if (joining) out.push(f + " would join a class that builds week to week " + joining + "; new people start on a first night.");
+    var priv = membersOnly(p, a);
+    if (priv) out.push(f + " isn't a member, and it's a " + priv.slice(0, priv.indexOf(" (not a member)")) + " (join the club first).");
     if (!has(listOr(p.calendar[iso]), part)) out.push(f + " is busy that " + part + ".");
     var hours = parseHours(time), soft = wants(p, a);
     if (hours && has(p.avoid, "early_mornings") && hours[0] < 9 && !soft) out.push("It starts before 9am, and " + f + " avoids early mornings.");
@@ -666,9 +779,13 @@
         var clash = apartFrom(id, members);
         if (clash) { rejected.push(nameOf(id) + " isn't grouped with " + nameOf(clash) + " (kept apart, for a reason that stays private)"); continue; }
         if (keenness(PEOPLE[id], ACTS[slot.activity]) < STRONG) { mild.push(id); rejected.push(nameOf(id) + " is only up for " + ACTS[slot.activity].name + ": an alternate, not a member"); continue; }
+        if (noShowHold(PEOPLE[id])) { mild.push(id); rejected.push(nameOf(id) + " skipped a meetup without a word: an alternate until they answer their agent"); continue; }
         members.push(id);
       }
       if (members.length < DATA.groupMin) { rejected.push(ACTS[slot.activity].name + ": fewer than " + DATA.groupMin + " valid people"); continue; }
+      // rotating open play: fewer than one court get split across courts (catalog.court_size, Example #142)
+      var courtNeed = courtSize(ACTS[slot.activity]);
+      if (courtNeed !== null && members.length < courtNeed) { rejected.push(ACTS[slot.activity].name + ": rotating open play needs one full court of " + courtNeed + " that keeps one court, and " + members.length + " would be split up"); continue; }
       // strangers meeting for the first time need a small group (matchmaker.FIRST_MEETUP_MAX, Nov 18 Example #47)
       // and an event played in teams gets one full team, not a team plus a spare (catalog.group_max, Example #99)
       var biggest = groupMaxFor(ACTS[slot.activity]);
@@ -767,7 +884,7 @@
       for (var c = 0; c < slot.candidates.length && grp.pool.length < POOL_PER_GROUP; c++) {
         var pid = slot.candidates[c].id;
         if (asked[pid] || has(grp.alternates, pid)) continue;
-        if (keenness(PEOPLE[pid], a) < STRONG) continue;
+        if (keenness(PEOPLE[pid], a) < STRONG || noShowHold(PEOPLE[pid])) continue;
         if (conflicts(PEOPLE[pid], a, grp.part, grp.time, state.run.day).length > 0) continue;
         if (apartFrom(pid, grp.members.map(function (x) { return x.id; }))) continue;
         grp.pool.push(pid);

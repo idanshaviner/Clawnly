@@ -88,25 +88,127 @@ PAUSE_PATTERN = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})(T[0-9]{2}:[0-9]{2}(:[
 _warned = set()
 
 
-def pause_date(person):
-    # the day someone's break ends, or None. A bad value ("January", "01/04/2027", a number) is
-    # treated as no pause and logged once, so one bad profile never stops matching for everyone
-    # (Nov 24 review, Idan: a malformed date crashed the whole run)
-    until = person.get("paused_until")
-    if until is None or until == "":
+def date_field(person, field, meaning):
+    # a profile date (paused_until, moving_on) as a date, or None. A bad value ("January",
+    # "01/04/2027", a number) counts as not set and is logged once, so one bad profile never stops
+    # matching for everyone (Nov 24 review, Idan: a malformed date crashed the whole run)
+    value = person.get(field)
+    if value is None or value == "":
         return None
-    if isinstance(until, str):
-        found = PAUSE_PATTERN.match(until)
+    if isinstance(value, str):
+        found = PAUSE_PATTERN.match(value)
         if found is not None:
             try:
                 return datetime.date.fromisoformat(found.group(1))
             except ValueError:
                 pass
-    key = (person.get("id"), repr(until))
+    key = (person.get("id"), field, repr(value))
     if key not in _warned:
         _warned.add(key)
-        log.warning("ignoring bad paused_until %r for person %s: treated as no pause", until, person.get("id"))
+        log.warning("ignoring bad %s %r for person %s: treated as %s", field, value, person.get("id"), meaning)
     return None
+
+
+def pause_date(person):
+    # the day someone's break ends, or None
+    return date_field(person, "paused_until", "no pause")
+
+
+# Dec 3 review (Example #114): Clawnly is for neighbors who'll still be here. A group meant to keep
+# meeting needs a few more meetups after the first, so someone moving within about 8 weeks isn't
+# built into one; a one-time event (catalog "once") is still fine until the move.
+MOVING_SOON_DAYS = 56
+
+
+def moving_date(person):
+    # the day someone told their agent they're moving away ("moving to Arizona in early January"
+    # becomes a date the same way a pause does), or None
+    return date_field(person, "moving_on", "not moving")
+
+
+def moving_away(person, activity, day):
+    # why someone's move keeps them out of this activity on this day, or None: after the move
+    # they're gone; before it, only a one-time event can still seat them in the last 8 weeks
+    leaving = moving_date(person)
+    if leaving is None:
+        return None
+    if day >= leaving:
+        return "moved away " + leaving.isoformat()
+    if activity.get("once"):
+        return None
+    if (leaving - day).days <= MOVING_SOON_DAYS:
+        return "moving away " + leaving.isoformat()
+    return None
+
+
+def no_show_hold(person):
+    # a silent no-show is a signal, like a no: not a strike, not a yes either (Dec 7 Example #125).
+    # silent_no_shows counts meetups they said yes to and skipped without a word since they last
+    # answered their agent's check-in ("Still up for meetups? Did something get in the way?").
+    # Until they answer, they can be an alternate but never a member, so nobody gets stood up.
+    # None when they've shown up (or never been asked).
+    try:
+        n = int(person.get("silent_no_shows") or 0)
+    except (TypeError, ValueError):
+        return None
+    if n <= 0:
+        return None
+    return "skipped " + str(n) + (" meetup" if n == 1 else " meetups") + " without a word, waiting on their check-in"
+
+
+def too_young(person, activity):
+    # a venue's legal age limit is a hard rule, like an avoid: at 20, someone is turned away at a
+    # 21+ bar however much they love trivia (Dec 4 review, Example #119). None when they can go in.
+    limit = catalog.age_limit(activity)
+    if limit is None or person.get("age") is None:
+        return None
+    if int(person["age"]) < limit:
+        return "under " + str(limit) + " (the venue is " + str(limit) + "+)"
+    return None
+
+
+def members_only(person, activity):
+    # someone else's club meetup isn't a public event: a private club (Women Outdoor Warriors on
+    # Meetup) has you ask to join, pay dues, and shows the location only to members, so three
+    # strangers aren't sent to it (Dec 9 review, Example #136). None when it's open to the public
+    # or their profile's clubs lists that club (case and spacing don't matter).
+    name = catalog.club(activity)
+    if name is None:
+        return None
+    mine = person.get("clubs") or []
+    if isinstance(mine, str):
+        mine = [mine]
+    key = " ".join(name.lower().split())
+    for c in mine:
+        if isinstance(c, str) and " ".join(c.lower().split()) == key:
+            return None
+    return "members-only meetup of " + name + " (not a member)"
+
+
+def mid_series(person, activity, day):
+    # a class that builds week to week is joined on a session's first night: three beginners sent
+    # to week 5 of 6 feel lost, not welcome (Dec 7 review, Example #122). None when they can come:
+    # it isn't a series, it's a first night, or they're already taking this session (in_series).
+    runs = catalog.sessions(activity)
+    if not runs:
+        return None
+    nxt = None
+    i = 0
+    while i < len(runs):
+        first, last = runs[i]
+        if first <= day <= last:
+            if day == first or activity.get("id") in (person.get("in_series") or []):
+                return None
+            later = [r[0] for r in runs if r[0] > day]
+            if later:
+                return "mid-session (started " + first.isoformat() + "), next starts " + later[0].isoformat()
+            return "mid-session (started " + first.isoformat() + "), no next session listed"
+        if first > day and nxt is None:
+            nxt = first
+        i += 1
+    if nxt is not None:
+        return "between sessions, next starts " + nxt.isoformat()
+    return "no session listed"
 
 
 MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
@@ -204,6 +306,18 @@ def fit(person, activity, day, part):
     until = paused_until(person, day)
     if until is not None:
         return 0, "paused until " + until
+    moving = moving_away(person, activity, day)
+    if moving is not None:
+        return 0, moving
+    young = too_young(person, activity)
+    if young is not None:
+        return 0, young
+    joining = mid_series(person, activity, day)
+    if joining is not None:
+        return 0, joining
+    private = members_only(person, activity)
+    if private is not None:
+        return 0, private
     if part not in person["calendar"].get(day.isoformat(), []):
         return 0, "busy"
     if cost_for(person, activity) not in BUDGET_OK[person["budget"]]:
@@ -275,6 +389,7 @@ def _slot_strength(slot):
 def propose_groups(people, activities, day):
     # greedy: strongest slots first, each person placed at most once per day
     slots = break_room(people, activities, day)
+    people_by_id = {p["id"]: p for p in people}
     slots.sort(key=lambda s: (-_slot_strength(s), s["activity"], s["part"]))
     placed = {}
     groups = []
@@ -287,9 +402,14 @@ def propose_groups(people, activities, day):
         # one full team for an event played in teams (Example #99), else GROUP_MAX
         while j < len(slot["candidates"]) and len(members) < catalog.group_max(activity):
             candidate = slot["candidates"][j]
-            if candidate["id"] not in placed:
+            # someone holding after a silent no-show is never a member (Example #125)
+            if candidate["id"] not in placed and no_show_hold(people_by_id[candidate["id"]]) is None:
                 members.append(candidate)
             j += 1
+        court = catalog.court_size(activity)
+        # rotating open play splits a smaller group across courts (Example #142)
+        if court is not None and len(members) < court:
+            members = []
         if len(members) >= catalog.GROUP_MIN:
             k = 0
             while k < len(members):

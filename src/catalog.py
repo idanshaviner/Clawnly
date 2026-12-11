@@ -39,6 +39,33 @@ Each activity:
   team       -- for an event played in teams of a set size (a puzzle party in teams of four,
                 pickleball doubles): the group is sized to one full team, so no stranger is
                 added to fill it (Dec 1 review, Example #99). None means no set size.
+  once       -- a one-time event (a holiday concert, a tree lighting), not something a group keeps
+                coming back to. Someone moving away soon can still be seated at one until the
+                move; a recurring activity is where a lasting group forms, so it waits for the
+                neighbors who'll still be here (Dec 3 review, Example #114). False by default.
+  min_age    -- the venue's legal age limit (a bar is 21+ in Washington): nobody younger gets a
+                seat, not even with a parent, the same hard limit as an avoid (Dec 4 review,
+                Example #119: a 20-year-old turned away at the door). None means all ages. It is
+                read from each venue's own listing, never guessed from a craft_beer tag: Big
+                Block's Black Diamond brewpub lists its events all-ages, while its Sammamish and
+                Carnation taprooms list theirs 21+ (bigblockbrewery.com/events, Dec 2026).
+  series     -- for a class that builds week to week (a 6-week beginner line dance session), the
+                sessions as [first night, last night] ISO date pairs, read from the listing. New
+                people join on a session's first night, not in week 5 when everyone else already
+                knows the steps (Dec 7 review, Example #122). Between sessions it isn't running.
+                Someone already taking that session (their profile's in_series lists the
+                activity id) can still be seated any week. None means not a series.
+  club       -- the name of a private club when the listing is that club's own meetup (members
+                only: you ask to join, pay dues, and the location is shown only to members), like
+                the Women Outdoor Warriors hike on Meetup (Dec 9 review, Example #136). Someone
+                else's club meetup isn't a public event to send a group of strangers to, so only
+                people whose profile's clubs lists that club are seated. None means open to the
+                public.
+  rotate     -- for rotating open play (a pickleball open gym where players rotate in and play
+                with whoever is up next): the number of players who can keep one court, 4 for
+                doubles. Three strangers spend the night on different courts and barely speak, so
+                the group is one full court that keeps a court together (Dec 10 review, Example
+                #142). None means people stay together.
 
 SUNSET is roughly when it gets dark in Black Diamond in each month (local time, mid-month,
 in hours: 16.25 is 4:15pm). In December it's dark by about 4:15pm, so "doesn't drive after dark"
@@ -51,6 +78,9 @@ code-only preview in demand.py, and the matchmaker keeps only the first GROUP_MA
 members of a group, because strangers meeting for the first time need a small
 group to actually talk (Nov 18 review, Example #47).
 """
+
+import datetime
+import re
 
 GROUP_MIN = 2
 GROUP_MAX = 5
@@ -89,7 +119,7 @@ WEEKEND = [5, 6]
 
 
 def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=None, dropin=None, family=False, home=False,
-       format=TOGETHER, team=None):
+       format=TOGETHER, team=None, once=False, min_age=None, series=None, club=None, rotate=None):
     times = {}
     if fixed is not None:
         times = fixed
@@ -98,7 +128,8 @@ def _a(id, name, where, tags, traits, days, parts, months, cost, outdoor, fixed=
         window = dropin
     return {"id": id, "name": name, "neighborhood": NEIGHBORHOOD, "where": where, "tags": tags,
             "traits": traits, "days": days, "parts": parts, "months": months, "cost": cost, "outdoor": outdoor,
-            "fixed": times, "dropin": window, "family": family, "home": home, "format": format, "team": team}
+            "fixed": times, "dropin": window, "family": family, "home": home, "format": format, "team": team,
+            "once": once, "min_age": min_age, "series": series, "club": club, "rotate": rotate}
 
 
 ACTIVITIES = [
@@ -189,9 +220,11 @@ ACTIVITIES = [
        ["craft_beer"], [], [3, 4, 5, 6], ["afternoon", "evening"], ALL_YEAR, "low", False),
     _a("big-block", "Brewpub dinner at Big Block", "Big Block Brewery, Black Diamond",
        ["craft_beer", "dining"], ["spending_money"], [3, 4, 5, 6], ["evening"], ALL_YEAR, "mid", False),
-    _a("trivia", "Trivia night as one team", "a Black Diamond taproom",
+    # Team Trivia Wednesday at Farrelli's Maple Valley, 7-9pm, played in the bar, so 21+
+    # (farrellispizza.com/event-location/maple-valley-farrellis, Dec 2026; Dec 4 Example #119)
+    _a("trivia", "Trivia night as one team", "Farrelli's Pizza Maple Valley (in the bar)",
        ["trivia", "craft_beer"], ["loud_places", "competitive"], [2], ["evening"], ALL_YEAR, "low", False,
-       {"evening": "7pm-9pm"}),
+       {"evening": "7pm-9pm"}, min_age=21),
     _a("game-night", "Board game night", "a neighbor's table (the host rotates)",
        ["board_games", "cards"], [], [4, 5], ["evening"], ALL_YEAR, "free", False,
        None, None, False, True),
@@ -225,10 +258,13 @@ def team_size(activity):
 
 def group_max(activity):
     # the biggest group for this activity: one full team when it's played in teams that fit a
-    # first meetup, otherwise GROUP_MAX
+    # first meetup, one full court at rotating open play, otherwise GROUP_MAX
     team = team_size(activity)
     if team is not None and team <= GROUP_MAX:
         return team
+    court = court_size(activity)
+    if court is not None:
+        return court
     return GROUP_MAX
 
 
@@ -239,3 +275,54 @@ def get(activity_id):
             return ACTIVITIES[i]
         i += 1
     return None
+
+
+def age_limit(activity):
+    # the venue's legal minimum age (21 at a bar), or None for all ages (Dec 4 Example #119)
+    limit = activity.get("min_age")
+    if limit is None:
+        return None
+    return int(limit)
+
+
+ISO_DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def sessions(activity):
+    # the sessions of a class that builds week to week, as sorted (first night, last night) date
+    # pairs, or [] when it isn't a series (Dec 7 Example #122). Unreadable pairs are skipped.
+    out = []
+    raw = activity.get("series") or []
+    i = 0
+    while i < len(raw):
+        pair = raw[i]
+        i += 1
+        try:
+            first_text, last_text = str(pair[0]), str(pair[1])
+            if not (ISO_DAY.fullmatch(first_text) and ISO_DAY.fullmatch(last_text)):
+                continue
+            first = datetime.date.fromisoformat(first_text)
+            last = datetime.date.fromisoformat(last_text)
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if last >= first:
+            out.append((first, last))
+    out.sort()
+    return out
+
+
+def court_size(activity):
+    # players who can keep one court at rotating open play (Example #142), or None
+    n = activity.get("rotate")
+    if isinstance(n, int) and not isinstance(n, bool) and GROUP_MIN <= n <= GROUP_MAX:
+        return n
+    return None
+
+
+def club(activity):
+    # the private club whose members-only meetup this is, or None when it's open to the public
+    # (Dec 9 Example #136). Blank or non-text values count as open.
+    name = activity.get("club")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return name.strip()

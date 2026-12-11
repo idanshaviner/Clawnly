@@ -64,6 +64,9 @@ POOL_PER_GROUP = 4
 # examples). Read on every run, so a newly kept example counts from the next run on. The browser
 # page gets the same text through run_clawnly.page_html, so the two copies can't drift.
 SKILL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "matchmaker_skill.md")
+# a silent no-show is a signal, like a no (Dec 7 Example #125): until they answer their agent's
+# check-in they're listed apart from the mild, as alternates only (demand.no_show_hold)
+NO_SHOW_NOTE = "silent no-show, alternates only"
 # round 1 asks the plan; rounds 2 and 3 replace whoever said no
 LAST_ROUND = 3
 # strangers meeting for the first time need a small group so everyone actually talks: a plan's
@@ -198,6 +201,7 @@ def _plan_system(day, max_groups):
         "- A room marked DROP-IN is a real event people wander through (a market, an open house): its hours are not a meeting time. Pick one meeting time inside them and name a meeting spot in every proposal, or people come and go without ever meeting.",
         "- A room marked AT A NEIGHBOR'S HOME happens at someone's house. Strangers meet first in public: name a public spot nearby (the Black Diamond Library, the Bakery) in the proposal, and leave the home for a group that has met and wants a second meetup.",
         "- TEAMS OF N: played in teams of N. Make the group one full team of N when that many keen people fit, so no stranger fills it.",
+        "- AGES N+: the venue's legal age limit; code keeps anyone younger out. No kids along.",
         "- AFTER DARK, ENDS AFTER DARK and DARK BY say when it gets dark that day: check it against what each person told their agent (no driving after dark), and pick an earlier time or have their agent ask first. COLD AND WET OUTSIDE: say so in every proposal.",
         "- About " + str(WEEKLY_INVITES) + " invites a week each (see invites this week): no invite beats a lukewarm one; first in line next week.",
         "- Name up to 2 alternates per group from the same break room, in case someone declines.",
@@ -218,7 +222,7 @@ def split_room(room, people):
     i = 0
     while i < len(room["candidates"]):
         c = room["candidates"][i]
-        if keenness(people[c["id"]], activity) >= STRONG:
+        if keenness(people[c["id"]], activity) >= STRONG and demand.no_show_hold(people[c["id"]]) is None:
             strong.append(c)
         else:
             mild.append(c)
@@ -271,6 +275,12 @@ def _plan_payload(rooms, people, plans=None, day=None, invites=None):
         team = catalog.team_size(a)
         if team is not None:
             header = header + ", " + team_note(team)
+        court = catalog.court_size(a)
+        if court is not None:
+            header = header + ", ROTATING OPEN PLAY (one full court of " + str(court) + " that keeps one court)"
+        limit = catalog.age_limit(a)
+        if limit is not None:
+            header = header + ", " + age_note(limit)
         dark = dark_note(a, room["part"], day)
         if dark is not None:
             header = header + ", " + dark
@@ -294,11 +304,18 @@ def _plan_payload(rooms, people, plans=None, day=None, invites=None):
             lines.append("  also: " + " ".join(rest))
         if len(mild) > 0:
             ids = []
+            held = []
             j = 0
             while j < len(mild):
-                ids.append(mild[j]["id"])
+                if demand.no_show_hold(people[mild[j]["id"]]) is None:
+                    ids.append(mild[j]["id"])
+                else:
+                    held.append(mild[j]["id"])
                 j += 1
-            lines.append("  mild, alternates only: " + " ".join(ids))
+            if len(ids) > 0:
+                lines.append("  mild, alternates only: " + " ".join(ids))
+            if len(held) > 0:
+                lines.append("  " + NO_SHOW_NOTE + ": " + " ".join(held))
     lines.append("")
     lines.append("PEOPLE:")
     k = 0
@@ -320,6 +337,11 @@ def team_note(team):
     if team <= FIRST_MEETUP_MAX:
         return "TEAMS OF " + str(team)
     return "TEAMS OF " + str(team) + " (bigger than a first meetup: say the team is filled from outside the group)"
+
+
+def age_note(limit):
+    # a venue's legal age limit: code already keeps anyone younger out of the room (Example #119)
+    return "AGES " + str(limit) + "+ (legal limit)"
 
 
 def fixed_time(activity, part):
@@ -480,6 +502,10 @@ def agent_profile(person):
     until = demand.pause_date(person)
     if until is not None:
         lines.append("Asked for a break from plans until " + pause_label(until) + ".")
+    leaving = demand.moving_date(person)
+    if leaving is not None:
+        # a lasting group shouldn't be built around someone who's leaving (Dec 3 Example #114)
+        lines.append("Moving away on " + pause_label(leaving) + ": a one-time outing is fine before then, not a group meant to keep meeting.")
     days = sorted(person["calendar"].keys())
     week = []
     d = 0
@@ -516,6 +542,26 @@ def conflicts(person, activity, part, time_text, day):
     if demand.paused_until(person, day) is not None:
         # "not until January" is a pause: code refuses any yes before then (Nov 20 Example #59)
         out.append(first + " asked for a break from plans until " + pause_label(demand.pause_date(person)) + ".")
+    moving = demand.moving_away(person, activity, day)
+    if moving is not None:
+        # a group that's meant to keep meeting loses a member after one meetup (Dec 3 Example #114)
+        leaving = pause_label(demand.moving_date(person))
+        if moving.startswith("moved"):
+            out.append(first + " has moved away (on " + leaving + ").")
+        else:
+            out.append(first + " is moving away on " + leaving + ", and this is a group meant to keep meeting.")
+    if demand.too_young(person, activity) is not None:
+        # a 21+ bar turns a 20-year-old away at the door (Dec 4 Example #119)
+        limit = str(catalog.age_limit(activity))
+        out.append(first + " is " + str(person["age"]) + ", and it's " + limit + " and over (the venue's legal limit).")
+    joining = demand.mid_series(person, activity, day)
+    if joining is not None:
+        # a class that builds week to week is joined on its first night (Dec 7 Example #122)
+        out.append(first + " would join a class that builds week to week " + joining + "; new people start on a first night.")
+    private = demand.members_only(person, activity)
+    if private is not None:
+        # someone else's club meetup is for its members (Dec 9 Example #136)
+        out.append(first + " isn't a member, and it's a " + private[:private.index(" (not a member)")] + " (join the club first).")
     if part not in person["calendar"].get(day.isoformat(), []):
         out.append(first + " is busy that " + part + ".")
     hours = parse_hours(time_text)
@@ -831,7 +877,7 @@ def _fill_pools(groups, rooms, people, day):
             c += 1
             if pid in asked or pid in group["alternates"]:
                 continue
-            if keenness(people[pid], activity) < STRONG:
+            if keenness(people[pid], activity) < STRONG or demand.no_show_hold(people[pid]) is not None:
                 continue
             if len(conflicts(people[pid], activity, group["part"], group["time"], day)) > 0:
                 continue
@@ -1066,9 +1112,20 @@ def check_plan(raw, rooms, max_groups, people):
                 mild.append(pid)
                 rejected.append(people[pid]["name"] + " is only up for " + activity["name"] + ": an alternate, not a member")
                 continue
+            if demand.no_show_hold(people[pid]) is not None:
+                # skipped a meetup without a word: an alternate until they answer their check-in (Example #125)
+                mild.append(pid)
+                rejected.append(people[pid]["name"] + " skipped a meetup without a word: an alternate until they answer their agent")
+                continue
             members.append(pid)
         if len(members) < 2:
             rejected.append(activity["name"] + ": fewer than 2 valid people")
+            continue
+        court = catalog.court_size(activity)
+        if court is not None and len(members) < court:
+            # rotating open play: fewer than one court get split across courts (Example #142)
+            rejected.append(activity["name"] + ": rotating open play needs one full court of " + str(court) +
+                            " that keeps one court, and " + str(len(members)) + " would be split up")
             continue
         # strangers meeting for the first time need a small group (Example #47), and an event played
         # in teams gets one full team, not a team plus a spare (Example #99)

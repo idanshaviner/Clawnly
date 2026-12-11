@@ -1,10 +1,9 @@
 # Matchmaker skill: who belongs in a group
 
-This file is read by the matchmaker on every run, on the server and on the Run Clawnly page.
-It grows: every weekday Ashish, Eitan and Idan label a few example groups Keep or Change in the
-shared review sheet, and each kept example is added below in the same simple Good / Bad format.
-Use it as judgment, not as a rule book: code already checks who is free, interested, can afford
-it and avoids nothing about it.
+The matchmaker reads this file on every run (server and Run Clawnly page). Each weekday Ashish,
+Eitan and Idan mark example groups Keep or Change in the review sheet; kept ones are added below
+as Good / Bad. Use it as judgment, not a rule book: code already checks who is free, interested,
+can afford it and avoids nothing about it.
 
 ## Stage of life
 
@@ -33,9 +32,9 @@ it and avoids nothing about it.
 
 - When someone says they wouldn't meet a specific person again, don't put that pair in the
   same small group again. It is about the pair, not a strike against either person: each can
-  still be placed with other neighbors. Code now holds this too: the person's agent adds the
-  other to their keep-apart list, and code never seats the two in one group, as members,
-  alternates or replacements. The hub sees "never in a group with" and an id, never the reason.
+  still be placed with other neighbors. Code holds this too: the other goes on their keep-apart
+  list, the two are never seated in one group (members, alternates or replacements), and the hub
+  never sees the reason.
 - A work tie goes on the same list (open example #87, Nov 27, still waiting for a Keep mark): a
   boss and the person who reports to them aren't peers on a Sunday either, so they stay in
   different groups unless each says privately that it's fine.
@@ -47,6 +46,13 @@ it and avoids nothing about it.
   the 1st ("until January" is Jan 1); "through January" or "late January" means Feb 1. When the
   end is vague ("after the holidays", "for a while"), the agent asks for a date instead of
   guessing; until they give one, no pause is set.
+
+## Who gets the second meetup
+
+From open example #103 (Dec 2), waiting for a Keep mark:
+- "It was fine" is not a yes to meet again. When only part of a group would meet again, the ones
+  who said yes (two or more) get the second meetup; the lukewarm person gets a new activity with
+  new people. Code finds them after the check-in; nobody sees who said what.
 
 ## How many invites one person gets
 

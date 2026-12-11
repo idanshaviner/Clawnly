@@ -1507,3 +1507,195 @@ console.log(JSON.stringify(out));
     done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
     assert json.loads(done.stdout) == [True, False, False, 4, 5, 5, None]
     assert 'if (!meetsTogether(a)) return { score: 0, why: "doesn\'t meet together ("' in js
+
+
+def test_a_move_is_in_the_agent_profile_and_code_refuses_a_recurring_group_before_it():
+    # Dec 3 review (Example #114): C5 is moving in early January, so her agent knows, and code
+    # refuses a yes to a December book group meant to keep meeting; a one-time event is fine
+    club = catalog.get("book-club")
+    day = datetime.date(2026, 12, 9)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", kids_at_home=False,
+                  likes=[{"tag": "book_club", "weight": 3}], moving_on="2027-01-05")
+    person["calendar"] = {day.isoformat(): ["evening"]}
+    found = matchmaker.conflicts(person, club, "evening", "6pm-8pm", day)
+    assert any("moving away on Tuesday 5 January" in c for c in found)
+    assert "Moving away on Tuesday 5 January" in matchmaker.agent_profile(person)
+    assert not any("moving away" in c for c in matchmaker.conflicts(person, dict(club, once=True), "evening", "6pm-8pm", day))
+    after = datetime.date(2027, 1, 6)
+    person["calendar"] = {after.isoformat(): ["evening"]}
+    assert any("has moved away" in c for c in matchmaker.conflicts(person, dict(club, once=True), "evening", "6pm-8pm", after))
+    assert "Moving away" not in matchmaker.agent_profile(dict(person, moving_on=None))
+    assert "Moving away" not in matchmaker.agent_profile(dict(person, moving_on="early January"))
+
+
+def test_the_browser_copy_checks_a_move_too():
+    js = open("src/web/run-clawnly.js").read()
+    assert "var moving = movingAway(p, a, iso);" in js and "if (moving) return { score: 0, why: moving };" in js
+    assert "is moving away on" in js and "Moving away on" in js
+
+
+def test_a_venue_age_limit_reaches_the_planner_and_code_refuses_a_yes_under_it():
+    # Dec 4 review (Example #119): at 20, T5 is turned away at a 21+ bar, so the room says AGES 21+,
+    # the planner is told what it means, and code refuses her yes; at 24 she's fine
+    trivia = catalog.get("trivia")
+    day = datetime.date(2026, 12, 9)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", kids_at_home=False, age=20,
+                  likes=[{"tag": "trivia", "weight": 3}])
+    person["calendar"] = {day.isoformat(): ["evening"]}
+    found = matchmaker.conflicts(person, trivia, "evening", "7pm-9pm", day)
+    assert any("is 20, and it's 21 and over" in c for c in found)
+    assert not any("21 and over" in c for c in matchmaker.conflicts(dict(person, age=24), trivia, "evening", "7pm-9pm", day))
+    room = {"activity": "trivia", "part": "evening",
+            "candidates": [{"id": "a", "score": 3}, {"id": "b", "score": 3}]}
+    people = {"a": dict(person, id="a", age=24), "b": dict(person, id="b", name="Bea B.", age=26)}
+    assert "AGES 21+" in matchmaker._plan_payload([room], people)
+    assert "AGES N+" in matchmaker._plan_system(day, 5)
+    book = {"activity": "book-club", "part": "evening", "candidates": room["candidates"]}
+    assert "AGES" not in matchmaker._plan_payload([book], people)
+
+
+def test_the_browser_copy_checks_an_age_limit_too():
+    js = open("src/web/run-clawnly.js").read()
+    assert "var young = tooYoung(p, a);" in js and "if (young) return { score: 0, why: young };" in js
+    assert "and over (the venue's legal limit)." in js and "AGES N+" in js and "\", AGES \" + limit + \"+" in js
+
+
+def test_a_silent_no_show_is_listed_and_kept_as_an_alternate():
+    # Dec 7 review (Example #125): until a no-show answers their agent's check-in, the plan lists
+    # them apart from the mild, and check_plan turns a member slot for them into an alternate
+    people = town()
+    index = {p["id"]: p for p in people}
+    rooms = rooms_for(people)
+    room = [r for r in rooms if len(strong_ids(r, index)) >= 3][0]
+    strong = strong_ids(room, index)[:3]
+    index[strong[2]]["silent_no_shows"] = 2
+    assert strong_ids(room, index)[:2] == strong[:2] and strong[2] not in strong_ids(room, index)
+    payload = matchmaker._plan_payload(rooms, index)
+    block = payload.split("[" + room["activity"] + " | " + room["part"] + "]")[1].split("\n[")[0]
+    held = [line for line in block.splitlines() if line.startswith("  " + matchmaker.NO_SHOW_NOTE + ": ")]
+    assert len(held) == 1 and strong[2] in held[0].split(": ")[1].split()
+    mild = [line for line in block.splitlines() if line.startswith("  mild, alternates only: ")]
+    assert all(strong[2] not in line.split() for line in mild)
+    raw = {"groups": [{"activity": room["activity"], "part": room["part"], "members": strong, "alternates": []}]}
+    groups, rejected = matchmaker.check_plan(raw, rooms, 5, index)
+    assert [m["id"] for m in groups[0]["members"]] == strong[:2]
+    assert strong[2] in groups[0]["alternates"]
+    assert any(index[strong[2]]["name"] + " skipped a meetup without a word" in r for r in rejected)
+
+
+def test_code_refuses_a_yes_to_week_five_of_a_beginner_class():
+    # Dec 7 review (Example #122): a class that builds week to week is joined on its first night
+    dance = dict(catalog.get("book-club"), id="line-dance", series=[["2026-11-04", "2026-12-16"], ["2027-01-06", "2027-02-10"]])
+    day = datetime.date(2026, 12, 9)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", kids_at_home=False, age=45,
+                  likes=[{"tag": t, "weight": 3} for t in dance["tags"]])
+    person["calendar"] = {day.isoformat(): ["evening"], "2027-01-06": ["evening"]}
+    found = matchmaker.conflicts(person, dance, "evening", "7:15pm-8:30pm", day)
+    assert any("would join a class that builds week to week mid-session (started 2026-11-04), next starts 2027-01-06" in c for c in found)
+    later = matchmaker.conflicts(person, dance, "evening", "7:15pm-8:30pm", datetime.date(2027, 1, 6))
+    assert not any("week to week" in c for c in later)
+    enrolled = matchmaker.conflicts(dict(person, in_series=["line-dance"]), dance, "evening", "7:15pm-8:30pm", day)
+    assert not any("week to week" in c for c in enrolled)
+
+
+def test_the_browser_copy_refuses_a_mid_session_yes_too():
+    js = open("src/web/run-clawnly.js").read()
+    assert "var joining = midSeries(p, a, iso);" in js and "if (joining) return { score: 0, why: joining };" in js
+    assert "would join a class that builds week to week \" + joining + \"; new people start on a first night." in js
+
+
+def test_code_refuses_a_yes_to_someone_elses_club_meetup():
+    # Dec 9 review (Example #136): a private club's hike is for its members, not three strangers
+    hike = dict(catalog.get("book-club"), id="wow-hike", club="Women Outdoor Warriors")
+    day = datetime.date(2026, 12, 15)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", kids_at_home=False, age=45,
+                  likes=[{"tag": t, "weight": 3} for t in hike["tags"]])
+    person["calendar"] = {day.isoformat(): ["afternoon", "evening"]}
+    found = matchmaker.conflicts(person, hike, "evening", "6pm-7pm", day)
+    assert any("isn't a member, and it's a members-only meetup of Women Outdoor Warriors (join the club first)." in c for c in found)
+    joined = matchmaker.conflicts(dict(person, clubs=["Women Outdoor Warriors"]), hike, "evening", "6pm-7pm", day)
+    assert not any("members-only" in c for c in joined)
+
+
+def test_the_browser_copy_refuses_a_club_meetup_yes_too():
+    js = open("src/web/run-clawnly.js").read()
+    assert "var priv = membersOnly(p, a);" in js and "if (priv) return { score: 0, why: priv };" in js
+    assert "\" isn't a member, and it's a \" + priv.slice(0, priv.indexOf(\" (not a member)\")) + \" (join the club first).\"" in js
+
+
+def _open_gym():
+    # Example #142: pickleball open gym, Friday, December 18, 8-10pm, free, all levels.
+    # Players rotate in and out and play with whoever is there.
+    return {"id": "open-gym", "name": "Pickleball open gym", "where": "Issaquah", "tags": ["pickleball"],
+            "traits": [], "days": [4], "parts": ["evening"], "months": catalog.ALL_YEAR, "cost": "free",
+            "outdoor": False, "fixed": {"evening": "8pm-10pm"}, "dropin": {}, "family": False, "home": False,
+            "format": "together", "team": None, "once": False, "min_age": None, "series": None, "club": None,
+            "rotate": 4}
+
+
+def test_rotating_open_play_needs_one_full_court():
+    # Dec 10 review (Example #142): three strangers at rotating open play spend the night on
+    # different courts. Code keeps a group only when it fills one court (4) that can stay together.
+    gym = _open_gym()
+    assert catalog.court_size(gym) == 4 and catalog.group_max(gym) == 4
+    assert catalog.court_size({"rotate": 1}) is None and catalog.court_size({"rotate": True}) is None
+    assert catalog.court_size({"rotate": 6}) is None and catalog.court_size({}) is None
+    assert all(catalog.court_size(a) is None for a in catalog.ACTIVITIES)
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", likes=[{"tag": "pickleball", "weight": 3}])
+    ids = ["a", "b", "c", "d", "e"]
+    people = {i: dict(person, id=i, name=i.upper() + ". Test") for i in ids}
+    room = {"activity": "open-gym", "part": "evening", "candidates": [{"id": i, "score": 3} for i in ids]}
+    import matchmaker as mm
+    # catalog.get looks up ACTIVITIES, so register the gym for this check
+    saved = catalog.ACTIVITIES
+    catalog.ACTIVITIES = list(saved) + [gym]
+    try:
+        assert "ROTATING OPEN PLAY" in mm._plan_payload([room], people)
+        trio = {"groups": [{"activity": "open-gym", "part": "evening", "members": ["a", "b", "c"], "time": "8pm-10pm"}]}
+        groups, rejected = mm.check_plan(trio, [room], 5, people)
+        assert groups == []
+        assert any("one full court of 4" in r for r in rejected)
+        four = {"groups": [{"activity": "open-gym", "part": "evening", "members": ids, "time": "8pm-10pm"}]}
+        groups, rejected = mm.check_plan(four, [room], 5, people)
+        assert [m["id"] for m in groups[0]["members"]] == ["a", "b", "c", "d"]
+        assert groups[0]["alternates"] == ["e"]
+    finally:
+        catalog.ACTIVITIES = saved
+
+
+def test_the_code_only_preview_skips_a_rotating_court_that_cannot_be_filled():
+    day = datetime.date(2026, 12, 18)  # Friday
+    gym = _open_gym()
+    person = dict(town()[0], avoid=[], dislikes=[], budget="any", paused_until=None,
+                  likes=[{"tag": "pickleball", "weight": 3}], calendar={day.isoformat(): ["evening"]})
+    saved = catalog.ACTIVITIES
+    catalog.ACTIVITIES = list(saved) + [gym]
+    try:
+        three = [dict(person, id="p" + str(i)) for i in range(3)]
+        assert demand.propose_groups(three, [gym], day)["groups"] == []
+        four = [dict(person, id="p" + str(i)) for i in range(5)]
+        groups = demand.propose_groups(four, [gym], day)["groups"]
+        assert len(groups) == 1 and len(groups[0]["members"]) == 4
+    finally:
+        catalog.ACTIVITIES = saved
+
+
+def test_the_browser_copy_sizes_a_rotating_court_the_same_way():
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    js = open("src/web/run-clawnly.js").read()
+    start = js.index("  function meetsTogether(a)")
+    end = js.index("  function fit(p, a, iso, part) {")
+    script = "var DATA = {groupMin: 2, groupMax: 5};\n" + js[start:end] + """
+var out = [courtSize({rotate: 4}), courtSize({}), courtSize({rotate: 1}), courtSize({rotate: true}),
+  groupMaxFor({rotate: 4}), groupMaxFor({team: 4}), groupMaxFor({})];
+console.log(JSON.stringify(out));
+"""
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    import json
+    assert json.loads(done.stdout) == [4, None, None, None, 4, 4, 5]
+    assert "rotating open play needs one full court of" in js
